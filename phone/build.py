@@ -12,7 +12,7 @@ STATIC = HERE.parent / "multiverse" / "static"
 ABOUT = (
     "A practice tool for hard conversations such as asking for a raise. You describe the situation, watch simulated "
     "versions of the other person react across up to 36 branching talks, step in with your own words, and get a one-page "
-    "playbook. Claude plays the talks and gives feedback, or a pre-written demo runs instead. Shown as rows of dots in blue."
+    "playbook. Claude plays the talks and gives feedback, or a pre-written demo runs instead. You can speak your lines and hear the talks read aloud. Shown as rows of dots in blue."
 )
 # Puts back a half-filled form if the page is updated while it is open.
 KEEP_FORM = (HERE / "keep-form.html").read_text()
@@ -28,13 +28,14 @@ def build() -> str:
 
     css = (STATIC / "style.css").read_text()
     css += ":root[data-theme=light] { color-scheme: light; }\n:root[data-theme=dark] { color-scheme: dark; }\n"
-    scripts = "".join(f"<script>\n{f.read_text()}</script>\n" for f in (HERE / "prompts.js", HERE / "local.js", STATIC / "app.js"))
+    scripts = "".join(f"<script>\n{f.read_text()}</script>\n" for f in (HERE / "prompts.js", HERE / "local.js", STATIC / "voice.js", STATIC / "app.js"))
     page = re.sub(r'<(input|textarea|select) name="(\w+)"', r'<\1 id="f-\2" name="\2"', page)
     page = re.sub(r'<input type="checkbox" name="(\w+)"', r'<input type="checkbox" id="f-\1" name="\1"', page)
     swap("<title>Conversation Multiverse</title>", f'<title>Conversation Multiverse</title>\n<meta name="claude:search" content="{ABOUT}">')
     swap('<link rel="icon" href="/static/icon.svg">\n', "")
     swap('<link rel="stylesheet" href="/static/style.css">', f"<style>\n{css}</style>")
-    swap('<script src="/static/app.js" defer></script>\n', "")
+    for script in ("voice", "app"):
+        swap(f'<script src="/static/{script}.js" defer></script>\n', "")
     swap("<strong>Demo mode.</strong> These are canned lines, not AI. Set <code>ANTHROPIC_API_KEY</code> and restart for real rehearsals.",
          "<strong>Demo.</strong> The automatic talks and the playbook are pre-written, not AI, so don't rely on them. "
          '<span id="ai-note" hidden>When you practice yourself, Claude plays the other person, using your Claude plan.</span>')

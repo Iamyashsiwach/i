@@ -47,6 +47,11 @@ that declares the `sample` capability, Claude plays the talks, writes the playbo
 That uses the Claude plan of whoever has the page open. To keep it to about 11 messages for 12 talks (27 for 36), many
 talks share one message and each talk is shorter than in the full app. This mode has only been tested with stand-in answers.
 
+**Voice.** You can have any talk, or just the replies in your own practice, read aloud. This uses the browser's own voice if it
+has one. On a phone, the microphone key on the keyboard lets you speak your lines. A Claude artifact that also declares
+the `tts` and `dictation` capabilities uses Claude's voices and gets a Speak button, in the browsers and apps that offer them.
+This has only been tested with stand-ins, not a real voice or microphone.
+
 ## How it works
 
 ```

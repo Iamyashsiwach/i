@@ -119,7 +119,9 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .end { margin-top: 48px; font-size: .875rem; }
 .back { display: none; margin-top: 16px; }
 #composer { gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--rule); }
-#composer div { display: flex; gap: 8px; }
+#composer div { display: flex; flex-wrap: wrap; gap: 8px; }
+#composer textarea:read-only { border-color: var(--action); }
+#listen { margin-top: 12px; }
 details { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--rule); font-size: .9375rem; }
 summary { cursor: pointer; font-weight: 600; min-height: 28px; }
 dl { margin: 8px 0 0; display: grid; gap: 8px; }

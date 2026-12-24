@@ -111,6 +111,7 @@ $("form").addEventListener("submit", (event) => {
 
 async function route() {
   clearTimeout(state.timer);
+  Voice.stop();
   complain(null);
   const id = location.hash.slice(1);
   Object.assign(state, { run: null, seen: "", selected: null, reply: null, watched: false });
@@ -176,6 +177,7 @@ function show(run) {
 }
 
 function showTab(name) {
+  Voice.stop();
   for (const x of ["tree", "book"]) {
     $("tab-" + x).setAttribute("aria-selected", x === name);
     $("panel-" + x).hidden = x !== name;
@@ -273,6 +275,7 @@ function talkOf(id) {
 
 function select(id) {
   tip();
+  Voice.stop();
   state.selected = id;
   state.reply = null;
   renderTree();
@@ -342,6 +345,7 @@ function tip(event, node) {
 // --- one conversation, and stepping into it ----------------------------------------------------
 
 function stepIn(person, parent, text = "") {
+  Voice.stop();
   state.reply = { person, parent };
   if (parent === null) state.selected = null;
   renderTree();
@@ -364,6 +368,14 @@ function renderScript() {
   const person = run.people[reply ? reply.person : last.person], end = talk.at(-1);
   const parts = [h("h2", { textContent: person.name })];
   if (!reply) parts.push(h("p", { className: "result", textContent: explain(end) }));
+  if (talk.length) {
+    const listen = h("button", { type: "button", id: "listen", className: "button quiet", onclick: () => {
+      if (Voice.reading) return Voice.hush();
+      complain(null);
+      Voice.read(talk.map((n) => ({ you: n.speaker === "you", person: n.person, say: n.say }))).catch(complain);
+    } });
+    parts.push(listen);
+  }
   for (const n of talk) {
     const you = n.speaker === "you";
     parts.push(h("div", { className: `speech ${n.speaker}${!reply && n.id === state.selected && n !== end ? " here" : ""}` },
@@ -379,7 +391,22 @@ function renderScript() {
     (document.querySelector(".row[aria-pressed=true]") ?? $("tree")).scrollIntoView({ block: "center" });
   } }));
   box.replaceChildren(...parts);
+  showVoice();
 }
+
+/** Show the voice controls that work here and now. What works can change after the page has loaded. */
+function showVoice() {
+  if ($("listen")) {
+    $("listen").hidden = !Voice.canRead;
+    $("listen").textContent = Voice.reading ? "Stop reading" : "Listen to this talk";
+  }
+  if (!$("composer")) return;
+  $("speak").hidden = !Voice.canListen;
+  $("speak").textContent = Voice.listening ? "Done" : "Speak";
+  $("keyboard-mic").hidden = Voice.canListen || !matchMedia("(pointer: coarse)").matches;
+  $("aloud").hidden = !Voice.canRead;
+}
+addEventListener("voice", showVoice);
 
 /** A button that asks Claude about a talk you had yourself, then shows the answer in its place. */
 function howDidIDo(end) {
@@ -422,17 +449,30 @@ function composer(reply, talk) {
   const send = h("button", { className: "button", textContent: "Send" });
   const text = h("textarea", { name: "text", rows: 3, required: true, maxLength: 2000 });
   text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+  const speak = h("button", { type: "button", id: "speak", className: "button quiet", onclick: () => {
+    complain(null);
+    (Voice.listening ? Voice.finish() : Voice.listen(text)).catch(complain);
+  } });
+  const aloud = h("input", { type: "checkbox", checked: Voice.aloud, onchange: () => { Voice.aloud = aloud.checked; } });
   const cancel = h("button", { type: "button", className: "button quiet", textContent: "Cancel", onclick: () => {
+    Voice.stop();
     state.reply = null;
     if (talk.at(-1)?.round === HUMAN) state.selected = null;
     renderTree();
     renderScript();
   } });
-  const form = h("form", { id: "composer" }, h("label", {}, talk.length ? "Your reply" : "How would you open?", text), h("div", {}, send, cancel));
+  const form = h("form", { id: "composer" }, h("label", {}, talk.length ? "Your reply" : "How would you open?", text),
+    h("p", { id: "keyboard-mic", className: "hint", textContent: "To speak instead of typing, tap the microphone on your keyboard, if it has one." }),
+    h("div", {}, send, speak, cancel),
+    h("label", { id: "aloud", className: "check" }, aloud, "Read their replies aloud"));
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     if (send.disabled) return;
+    Voice.hush();
+    Voice.warmUp();
     act(send, async () => {
+      speak.disabled = true;
+      await Voice.finish();
       send.textContent = "They're thinking…";
       const id = state.run.id;
       try {
@@ -450,7 +490,11 @@ function composer(reply, talk) {
           ($("composer")?.text ?? $("script").querySelector("button"))?.focus();
           $("script").scrollTop = $("script").scrollHeight;
         }
-      } finally { send.textContent = "Send"; }
+        if (Voice.aloud && Voice.canRead) Voice.read([{ person: theirs.person, say: theirs.say }]).catch(complain);
+      } finally {
+        send.textContent = "Send";
+        speak.disabled = false;
+      }
     });
   });
   return form;

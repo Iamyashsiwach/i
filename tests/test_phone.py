@@ -213,6 +213,71 @@ const start = async (api, body = plan) => (await api("/runs", body)).data.id;
 """
 
 
+VOICE_CHECK = r"""
+const fs = require("fs"), vm = require("vm"), assert = require("assert");
+const code = fs.readFileSync(process.argv.at(-1), "utf8") + "\n;globalThis.Voice = Voice;", soon = () => new Promise((r) => setTimeout(r, 5));
+const open = async (caps = {}, own) => {
+  const saved = {}, c = vm.createContext({ setTimeout, console, Event: class { constructor(type) { this.type = type; } }, dispatchEvent: () => { c.changes++; }, changes: 0,
+    localStorage: { getItem: (k) => saved[k] ?? null, setItem: (k, v) => { saved[k] = v; } }, claude: { use: async (n) => caps[n] ?? null },
+    speechSynthesis: own, SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } } });
+  vm.runInContext(code, c); await soon(); return c;
+};
+const speaker = () => {  // a new reading replaces the last one, as in the real one
+  const t = { asked: [], stops: 0, speak: (lines) => { t.now?.no({ code: "stopped" }); t.asked.push(lines); return new Promise((ok, no) => { t.now = { ok, no }; }); }, stop: async () => { t.stops++; t.now?.no({ code: "stopped" }); } };
+  return t;
+};
+const microphone = (start = async () => {}) => {
+  const on = {}, d = { on, stops: 0, start, stop: async () => { d.stops++; on.final?.({ text: "last words" }); on.state({ state: "idle", reason: "stopped" }); } };
+  for (const [name, key] of [["onPartial", "partial"], ["onFinal", "final"], ["onState", "state"]]) d[name] = (f) => { on[key] = f; };
+  return d;
+};
+const lines = [{ you: true, person: 1, say: "Hi" }, { you: false, person: 1, say: "Hello" }], box = (value = "") => ({ value, maxLength: 2000, readOnly: false });
+(async () => {
+  // Nothing on offer: no controls, and nothing breaks.
+  let { Voice: v } = await open(); assert(!v.canRead && !v.canListen); v.stop(); v.warmUp();
+
+  // Claude's voice: one per side, stoppable, and a second reading takes over without an error.
+  let tts = speaker(); v = (await open({ tts })).Voice; assert(v.canRead);
+  let first = v.read(lines); assert(v.reading); assert.equal(new Set(tts.asked[0].map((x) => x.voice)).size, 2);
+  const second = v.read(lines.slice(1)); await first; assert(v.reading); tts.now.ok(); await second; assert(!v.reading);
+  first = v.read(lines); v.hush(); await first; assert(!v.reading && tts.stops === 1);
+  first = v.read(lines); tts.now.no({ code: "rate_limited" }); await assert.rejects(first, /limit/); assert(!v.reading && v.canRead);
+  first = v.read(lines); tts.now.no({ code: "not_granted" }); await first; assert(!v.canRead, "turned off, so not offered again");
+
+  // The browser's own voice, when Claude's isn't there.
+  const queue = [], own = { getVoices: () => [{}], speak: (x) => queue.push(x), cancel: () => queue.splice(0).forEach((x) => x.onerror?.({ error: "canceled" })) };
+  v = (await open({}, own)).Voice; assert(v.canRead);
+  first = v.read(lines); assert.deepEqual(queue.map((x) => x.text), ["Hi", "Hello"]); assert.notEqual(queue[0].pitch, queue[1].pitch); queue.at(-1).onend(); await first; assert(!v.reading);
+  first = v.read(lines); v.hush(); await first; assert(!v.reading); first = v.read(lines); queue[0].onerror({ error: "synthesis-failed" }); await assert.rejects(first, /didn't work/);
+  assert(!v.aloud); v.aloud = true; queue.length = 0; v.warmUp(); assert.equal(queue.length, 1);
+
+  // Speaking: guesses are replaced, settled words are kept, and typed words stay in front.
+  let mic = microphone(); tts = speaker(); v = (await open({ dictation: mic, tts })).Voice; assert(v.canListen);
+  let b = box("Well,"); first = v.read(lines); await v.listen(b); await first; assert(v.listening && !v.reading && b.readOnly, "it doesn't listen to its own voice");
+  mic.on.partial({ text: "I wood" }); assert.equal(b.value, "Well, I wood"); mic.on.final({ text: "I would like" }); mic.on.partial({ text: "a raze" }); assert.equal(b.value, "Well, I would like a raze");
+  await v.finish(); assert.equal(b.value, "Well, I would like last words"); assert(!v.listening && !b.readOnly);
+  mic.on.final({ text: "late" }); assert.equal(b.value, "Well, I would like last words");
+  await v.listen(b); mic.on.state({ state: "idle", reason: "hidden" }); assert(!v.listening && !b.readOnly);  // ended from outside
+  await v.listen(b); first = v.read(lines); await soon(); assert(!v.listening && v.reading, "reading aloud stops the microphone first");
+
+  // Saying no hides it for good, closing the question doesn't, and a fault is explained. The box is never left locked.
+  for (const [code, stays, error] of [["not_granted", false], ["dismissed", true], ["upstream_error", true, /microphone/]]) {
+    v = (await open({ dictation: microphone(async () => { throw { code }; }) })).Voice; b = box("kept");
+    if (error) await assert.rejects(v.listen(b), error); else await v.listen(b);
+    assert.equal(v.canListen, stays); assert(!b.readOnly && !v.listening && b.value === "kept");
+  }
+  console.log("ok");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
+def test_voice():
+    voice = PHONE.parent / "multiverse" / "static" / "voice.js"
+    done = subprocess.run(["node", "-e", VOICE_CHECK, str(voice)], capture_output=True, text=True, timeout=30)
+    assert done.stdout.strip() == "ok", done.stderr
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
 @pytest.mark.parametrize("check", [CHECK, AI_CHECK], ids=["demo", "claude"])
 def test_the_page_can_run_a_whole_rehearsal_by_itself(check):
