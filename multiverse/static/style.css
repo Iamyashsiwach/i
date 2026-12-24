@@ -123,7 +123,9 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 #composer textarea:read-only { border-color: var(--action); }
 #listen { margin-top: 12px; }
 #call-them { margin-top: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
-#call-them .button { width: 100%; }
+#call-them .button, #talk .button { width: 100%; min-height: 52px; font-size: 1.125rem; }
+#talk { margin: 16px 0; display: grid; gap: 10px; }
+.blocked { color: var(--warn); font-weight: 600; }
 #call { margin-top: 16px; padding: 20px 16px; border: 2px solid var(--action); border-radius: 8px; text-align: center; }
 #call > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 16px 0; }
 #doing { font-size: 1.25rem; font-weight: 600; }
@@ -131,6 +133,12 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 @keyframes live { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { #call.live #doing::before { animation: none; } }
 #heard { font-family: var(--speech); overflow-wrap: anywhere; }
+@media (max-width: 960px) {  /* on a phone it fills the screen, like a call */
+  #call { position: fixed; inset: 0; z-index: 3; margin: 0; padding: 24px; border: 0; border-radius: 0; background: var(--page); display: flex; flex-direction: column; justify-content: center; overflow: auto; }
+  #doing { font-size: 1.75rem; line-height: 1.25; }
+  #heard { font-size: 1.125rem; margin-top: 12px; }
+  #call .button { min-height: 56px; padding: 8px 28px; font-size: 1.125rem; }
+}
 details { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--rule); font-size: .9375rem; }
 summary { cursor: pointer; font-weight: 600; min-height: 28px; }
 dl { margin: 8px 0 0; display: grid; gap: 8px; }

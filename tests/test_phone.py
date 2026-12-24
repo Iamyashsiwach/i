@@ -277,7 +277,7 @@ vm.runInContext(fs.readFileSync(process.argv.at(-1), "utf8") + "\n;globalThis.Ea
 for (const [said, digits, unit] of [["I was thinking of twelve percent.", "I was thinking of 12 percent."], ["seven per cent", "7 per cent"], ["Sixty-five thousand, or a hundred and five thousand?", "65000, or 105000?"],
   ["Twenty five hundred dollars", "2500 dollars"], ["one million two hundred thousand", "1200000"], ["Five days", "5 days", " days"],
   ["I took on two more projects, and no one else did.", "I took on two more projects, and no one else did."], ["someone, often", "someone, often"]]) assert.equal(c.Ears.digits(said, unit), digits);
-assert(!c.Ears.possible);  // nothing to listen with here
+assert(!c.Ears.possible && /Safari or Chrome/.test(c.Ears.blocked));  // nothing to listen with here, and it says what to do
 console.log("ok");
 """
 
@@ -350,6 +350,7 @@ def test_page_listens_only_with_the_model_beside_it(tmp_path):
             (tmp_path / "ears" / "worker.js").touch()
         subprocess.run([sys.executable, str(PHONE / "build.py"), str(page)], check=True)
         assert ("const Ears" in page.read_text()) == model
+    assert page.read_text().index('id="talk-now"') < page.read_text().index('id="form"')  # the first thing to tap
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")

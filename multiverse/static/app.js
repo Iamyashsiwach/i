@@ -82,28 +82,50 @@ function showUsage() {
   if (about) $("usage").textContent = `Takes about ${about} messages from your Claude plan and several minutes. Keep the page open. What you type here is sent to Claude, so leave out names you wouldn't share.`;
 }
 $("form").who.addEventListener("change", () => { if (withClaude()) $("form").rounds.value = "0"; });
+function fillIn(example) {
+  const form = $("form");
+  for (const name of ["you", "them", "goal", "facts", "unit", "today", "target"]) form[name].value = example[name] ?? "";
+  form.hasMoney.checked = "unit" in example;
+  showMoney();
+  showUsage();
+}
 for (const button of document.querySelectorAll("[data-example]")) {
   button.addEventListener("click", () => {
-    const form = $("form"), example = EXAMPLES[button.dataset.example];
-    for (const name of ["you", "them", "goal", "facts", "unit", "today", "target"]) form[name].value = example[name] ?? "";
-    form.hasMoney.checked = "unit" in example;
-    showMoney();
-    showUsage();
+    fillIn(EXAMPLES[button.dataset.example]);
     $("start").focus();
   });
 }
 
+/** Start a rehearsal from the form, and return its id. */
+async function begin(choices = {}) {
+  const f = $("form");
+  const { id } = await api("/runs", {
+    you: f.you.value, them: f.them.value, goal: f.goal.value,
+    facts: f.facts.value.split("\n").map((x) => x.trim()).filter(Boolean),
+    money: f.hasMoney.checked ? { unit: f.unit.value, today: Number(f.today.value), target: Number(f.target.value) } : null,
+    rounds: Number(f.rounds.value), budget: Number(f.budget.value), ai: withClaude(), ...choices,
+  });
+  return id;
+}
+
 $("form").addEventListener("submit", (event) => {
   event.preventDefault();
+  act($("start"), async () => { location.hash = await begin(); });
+});
+
+// Straight into a call. The quick pre-written rehearsal makes the people at once, and Claude still answers you if it can.
+let callNext = null;  // the rehearsal to start talking in as soon as it is on screen
+$("talk-now").addEventListener("click", () => {
   const f = $("form");
-  act($("start"), async () => {
-    const { id } = await api("/runs", {
-      you: f.you.value, them: f.them.value, goal: f.goal.value,
-      facts: f.facts.value.split("\n").map((x) => x.trim()).filter(Boolean),
-      money: f.hasMoney.checked ? { unit: f.unit.value, today: Number(f.today.value), target: Number(f.target.value) } : null,
-      rounds: Number(f.rounds.value), budget: Number(f.budget.value), ai: withClaude(),
-    });
-    location.hash = id;
+  if (!Ears.possible) return complain(new Error(Ears.blocked));
+  if (![f.you, f.them, f.goal].some((x) => x.value.trim())) fillIn(EXAMPLES.raise);
+  if (!f.reportValidity()) return;
+  Voice.warmUp(true);
+  Ears.wake();
+  act($("talk-now"), async () => {
+    const id = await begin({ rounds: 0, ai: false });
+    for (let run; (run = await api("/runs/" + id)).status === "running" && !run.people.length;) await new Promise((r) => setTimeout(r, 50));
+    location.hash = callNext = id;
   });
 });
 
@@ -409,6 +431,7 @@ function showVoice() {
   showCall();
   if (!$("composer")) return;
   $("call-them").hidden = !canCall();
+  showBlocked();
   $("speak").hidden = !Voice.canListen;
   $("speak").textContent = Voice.listening ? "Done" : "Speak";
   $("keyboard-mic").hidden = canCall() || Voice.canListen || !matchMedia("(pointer: coarse)").matches;
@@ -473,7 +496,16 @@ async function say(reply, text) {
 // Hands-free: one tap, then the talk goes back and forth by voice, like a phone call.
 // Only the phone page can listen (phone/ears), so elsewhere there is no `Ears` and none of this shows.
 const CALLING = "multiverse-calling";
-const canCall = () => typeof Ears !== "undefined" && Ears.possible;
+const canCall = () => typeof Ears !== "undefined";
+$("talk").hidden = !canCall();
+/** Beside each hands-free button, say if it probably won't work here, and what to do. Never just hide the button. */
+function showBlocked() {
+  for (const p of canCall() ? document.querySelectorAll(".blocked") : []) {
+    p.textContent = Ears.blocked;
+    p.hidden = !Ears.blocked;
+  }
+}
+showBlocked();
 const ORDERS = [  // only when it is all you say, so that a line in the talk is never taken for one
   ["end", /^stop (listening|practicing)$|^(end|stop) (the |this )?(call|talk)$|^hang up$/],  // the small model often mishears "call"
   ["again", /^(start over|try again)$/],
@@ -481,7 +513,8 @@ const ORDERS = [  // only when it is all you say, so that a line in the talk is 
 ];
 
 async function callThem(reply) {
-  const call = state.call = { doing: "Getting ready…", heard: "", live: false }, person = reply.person;
+  if (!Ears.possible) return complain(new Error(Ears.blocked));
+  const call = state.call = { doing: "Getting ready…", heard: "", live: false, name: state.run.people[reply.person].name }, person = reply.person;
   const on = () => state.call === call;
   const now = (doing, heard = "", live = false) => { if (on()) { Object.assign(call, { doing, heard, live }); showCall(); } };
   const read = async (...lines) => {
@@ -535,7 +568,7 @@ async function callThem(reply) {
         if (!theirs || !on()) return;
         said = "";
         reply = state.reply;  // none once the talk has ended
-        now("They're speaking…");
+        now("They're speaking…", theirs.say);
         await read({ person, say: theirs.say }, ...(reply ? [] : [{ you: true, say: explain(theirs) }]));
       }
     }
@@ -559,6 +592,12 @@ function hangUp() {
 addEventListener("visibilitychange", () => { if (document.hidden) hangUp(); });  // never listen from a page nobody is looking at
 
 function backToCall(id) {
+  if (state.run?.people.length && callNext === id) {
+    callNext = null;
+    showTab("tree");
+    stepIn(0, null);
+    return void callThem(state.reply);
+  }
   try {
     const was = JSON.parse(sessionStorage.getItem(CALLING));
     sessionStorage.removeItem(CALLING);
@@ -571,6 +610,7 @@ function backToCall(id) {
 function callPanel() {
   const orders = ["“start over”", state.run.can_ask && "“how did I do”", "“stop listening”"].filter(Boolean);
   return h("div", { id: "call" },
+    h("p", { className: "hint", textContent: `The other person: ${state.call.name}` }),
     h("p", { id: "doing", role: "status" }),
     h("p", { id: "heard" }),
     h("div", {},
@@ -610,7 +650,8 @@ function composer(reply, talk) {
   const form = h("form", { id: "composer" },
     h("div", { id: "call-them" },
       h("button", { type: "button", className: "button", textContent: "Talk hands-free", onclick: () => callThem(reply) }),
-      h("p", { className: "hint", textContent: "Tap once, then just talk. Your voice is turned into text on this device. The first time downloads about 52 MB." })),
+      h("p", { className: "hint", textContent: "Tap once, then just talk. Your voice is turned into text on this device. The first time downloads about 52 MB." }),
+      h("p", { className: "blocked", hidden: true })),
     h("label", {}, talk.length ? "Your reply" : "How would you open?", text),
     h("p", { id: "keyboard-mic", className: "hint", textContent: "To speak instead of typing, tap the microphone on your keyboard, if it has one." }),
     h("div", {}, send, speak, cancel),

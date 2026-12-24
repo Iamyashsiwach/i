@@ -2,7 +2,8 @@
 // The page's side of listening: the microphone, and the worker that writes down what it hears.
 const Ears = (() => {
   const MB = 52, PATIENCE = 180000;  // the download, and how long nobody may speak
-  let worker = null, loading = null, progress = null, context = null, stream = null, refused = false;
+  let worker = null, loading = null, progress = null, context = null, stream = null;
+  const ELSEWHERE = "Pages can't use the microphone inside the Claude app. Copy this page's link, paste it into Safari or Chrome, and sign in to Claude there.";
   let hearing = null;  // the turn being listened to: { now, done, fail, timer }
   let turn = 0;
 
@@ -36,18 +37,21 @@ const Ears = (() => {
     hearing.timer = setTimeout(hearing.fail, PATIENCE, new Error("Nobody spoke for 3 minutes, so the call ended."));
   }
 
-  /** Call straight from a tap. Resolves once it can hear, however long the first download takes. */
+  /** Call straight from a tap: a phone keeps sound that starts later silent. */
+  function wake() { context ??= new AudioContext(); }
+
+  /** Resolves once it can hear, however long the first download takes. */
   async function open(onProgress) {
     progress = onProgress;
-    const mine = context = new AudioContext();  // made during the tap, or a phone keeps it silent
+    wake();
+    const mine = context;
     let sound;
     try {
       sound = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch (e) {
       close();
       if (e.name === "NotFoundError") throw new Error("No microphone was found.");
-      refused = true;
-      throw new Error("The microphone isn't available here. If you just allowed it, tap again when the page is back. Inside the Claude app it can't be used: open this page in Safari or Chrome.");
+      throw new Error("The microphone is blocked. If you just allowed it, wait for the page to come back and tap again. " + ELSEWHERE);
     }
     if (context !== mine) return sound.getTracks().forEach((x) => x.stop());  // hung up while being asked
     stream = sound;
@@ -116,7 +120,12 @@ const Ears = (() => {
   }
 
   return {
-    open, hear, close, digits,
-    get possible() { return !refused && Boolean(navigator.mediaDevices?.getUserMedia && globalThis.AudioWorkletNode && globalThis.Worker && globalThis.WebAssembly); },
+    wake, open, hear, close, digits,
+    possible: Boolean(navigator.mediaDevices?.getUserMedia && globalThis.AudioWorkletNode && globalThis.Worker && globalThis.WebAssembly),
+    /** Why it probably won't work here, if so. An app's built-in browser gives itself away by what it calls itself. */
+    get blocked() {
+      const name = navigator.userAgent ?? "";
+      return !this.possible || /; wv\)/.test(name) || (/iPhone|iPad/.test(name) && !/Safari\//.test(name)) ? ELSEWHERE : "";
+    },
   };
 })();
