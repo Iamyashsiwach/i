@@ -360,6 +360,7 @@ class Engine:
         """A line to try next, for someone who is stuck. It goes on what the coach would know, never on secrets."""
         talk = self._talk_at(run, person, parent)
         _, agents, budget, s = self._context(run)
+        agents = agents.for_practice()
         if talk:
             return {"say": (await agents.coach(budget, s, talk, None)).say}
         if openings := self.results(run)["openings"]:
@@ -373,7 +374,7 @@ class Engine:
         talk = self._talk_at(run, person, parent)
         _, agents, budget, s = self._context(run)
         mine = {"tactic": "You", "say": text, "offer": None}
-        turn = await self._their_turn(agents, budget, s, self.store.people(run)[person], [*talk, {**mine, "speaker": "you"}])
+        turn = await self._their_turn(agents.for_practice(), budget, s, self.store.people(run)[person], [*talk, {**mine, "speaker": "you"}])
         if turn.get("status") == "void":
             raise Refused("The simulated person gave an answer that broke its own rules. Send that again.")
         if not self.store.run(run):

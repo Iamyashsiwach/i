@@ -1,6 +1,6 @@
 """Does rehearsing help? Scores the coach with and without its playbook, on people it never met.
 
-    uv run python -m multiverse.scorecard --budget 10
+    uv run python -m multiverse.scorecard --budget 3
 
 Money talks only, because there the best possible deal is known and no AI has to judge the result.
 """
@@ -80,7 +80,7 @@ def table(r: dict) -> str:
 
 def main():
     p = argparse.ArgumentParser(description="Measure whether rehearsing improves the coach's results.")
-    p.add_argument("--budget", type=float, default=10, help="most to spend in total, in US dollars (2 to 150)")
+    p.add_argument("--budget", type=float, default=3, help="most to spend in total, in US dollars (2 to 150)")
     p.add_argument("--people", type=int, default=4, help="new people to test per scenario")
     p.add_argument("--rounds", type=int, choices=(0, 1, 2), default=2)
     p.add_argument("--out", type=Path, help="also save the results as JSON")

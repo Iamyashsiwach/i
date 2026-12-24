@@ -29,13 +29,16 @@ ant auth login && export MULTIVERSE_DEMO=0   # or the ant CLI: https://platform.
 
 | Setting | What it does |
 |---|---|
-| `MULTIVERSE_MODEL` | Which Claude model to use. Default `claude-opus-5-6`. `claude-sonnet-5-6` costs half as much and `claude-haiku-5-5` far less. |
+| `MULTIVERSE_MODEL` | The Claude model for what you read or talk to yourself: the people, openings, playbook, feedback and your own practice. Default `claude-opus-5-6`. |
+| `MULTIVERSE_TALK_MODEL` | The model that plays and scores the simulated talks, which are about nine calls in ten. Default `claude-haiku-5-5`, the cheapest. |
 | `MULTIVERSE_DEMO` | `1` forces demo mode, `0` forces real AI. |
 | `MULTIVERSE_DATA` | Where rehearsals are saved. Default `~/.conversation-multiverse`, or `data/` if you already have some there. |
 | `PORT` | Default `8000`. |
 
-**Cost.** Every rehearsal has a spending limit, $5 unless you change it. A full rehearsal on the default
-model should cost roughly $2 to $4. That is an estimate from token counts, not a measured figure. The limit
+**Cost.** Every rehearsal has a spending limit, $1 unless you change it. A full rehearsal of 36 talks should cost roughly
+$0.30 to $0.65, and one of 12 talks $0.10 to $0.25. Setting `MULTIVERSE_MODEL` to `claude-sonnet-5-6` about halves that. Setting
+`MULTIVERSE_TALK_MODEL` to `claude-opus-5-6` costs several times more, and may make the simulated people more lifelike. These are
+estimates from token counts, not measured figures, and the two set-ups haven't been compared with real AI. The limit
 relies on the price table in `multiverse/llm.py`, so update it if prices change. In rare cases a safety
 filter makes Claude retry a message on another model, which can add a few cents past the limit.
 
@@ -94,7 +97,7 @@ talks are scored by an AI judge, which is less reliable.
 Measure it. This compares the coach with and without its playbook on new people it never rehearsed with:
 
 ```bash
-uv run python -m multiverse.scorecard --budget 10 --people 4
+uv run python -m multiverse.scorecard --budget 3 --people 4
 ```
 
 No result is quoted here because it hasn't been run with real AI yet.

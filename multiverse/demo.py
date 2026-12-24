@@ -31,6 +31,9 @@ class DemoAgents:
     def __init__(self, pace: float = 0):
         self.pace = pace
 
+    def for_practice(self):
+        return self
+
     async def _pause(self):
         await asyncio.sleep(self.pace * random.uniform(0.5, 1.5))
 

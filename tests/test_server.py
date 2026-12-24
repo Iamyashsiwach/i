@@ -52,7 +52,7 @@ def test_whole_journey(web):
     assert hint(None).json()["say"] in [o["say"] for o in view["openings"]]
     assert hint(node["id"]).json()["say"] and hint(said.json()[0]["id"]).status_code == 409
 
-    assert web.post(f"/api/runs/{run}/raise-limit").json() == {"budget": 6.0}
+    assert web.post(f"/api/runs/{run}/raise-limit").json() == {"budget": 2.0}
 
 
 def test_stop(web):

@@ -23,7 +23,7 @@ from .models import NewRun
 from .store import Store
 
 STATIC = Path(__file__).parent / "static"
-MODEL = "claude-opus-5-6"
+MODEL, TALK_MODEL = "claude-opus-5-6", "claude-haiku-5-5"  # the second plays the simulated talks
 
 
 def live_agents() -> ClaudeAgents | None:
@@ -31,7 +31,9 @@ def live_agents() -> ClaudeAgents | None:
     choice = os.environ.get("MULTIVERSE_DEMO")
     if choice == "1" or (choice != "0" and not os.environ.get("ANTHROPIC_API_KEY")):
         return None
-    return ClaudeAgents(Claude(anthropic.AsyncAnthropic(timeout=120), os.environ.get("MULTIVERSE_MODEL") or MODEL))
+    client = anthropic.AsyncAnthropic(timeout=120)
+    return ClaudeAgents(Claude(client, os.environ.get("MULTIVERSE_MODEL") or MODEL),
+                        Claude(client, os.environ.get("MULTIVERSE_TALK_MODEL") or TALK_MODEL))
 
 
 @asynccontextmanager

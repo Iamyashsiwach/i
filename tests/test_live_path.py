@@ -24,16 +24,18 @@ ANSWERS = {
     "Feedback": {"worked": "You were clear.", "change": "You gave no reason.", "turn": 7, "say": "Could we talk about 5%?"},
     "Playbook": {"opening": {"say": "Hi", "when": "First", "warning": None}, "use": [], "avoid": [], "if_no": []},
     "Check": {"problems": []},
+    "Verdict": {"why": "A real step.", "score": 50},
 }
 
 
 @pytest.fixture
 async def make(tmp_path):
     async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "steps.db")) as saver:
-        def build(handler):
+        def build(handler, talks=None):
             http = anthropic.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(handler))
             client = anthropic.AsyncAnthropic(api_key="test", base_url="https://fake.invalid", http_client=http, max_retries=0)
-            return Engine(Store(tmp_path / "t.db"), saver, DemoAgents(), ClaudeAgents(Claude(client, "claude-opus-5-6")))
+            return Engine(Store(tmp_path / "t.db"), saver, DemoAgents(),
+                          ClaudeAgents(Claude(client, "claude-opus-5-6"), talks and Claude(client, talks)))
 
         yield build
 
@@ -63,6 +65,28 @@ async def test_full_rehearsal_with_the_real_sdk(make):
     assert not view["demo"] and view["talks"]["finished"] == 36 and view["checked"]
     assert view["spent"] == pytest.approx(len(seen) * (500 * 4 + 200 * 20) / 1e6)
     assert "server-side-fallback" in seen[0].headers["anthropic-beta"]
+
+
+async def test_the_many_simulated_talks_use_the_cheap_model(make):
+    used = {}
+
+    def handler(request):
+        body = json.loads(request.content)
+        used.setdefault(body["output_config"]["format"]["schema"]["title"], set()).add(body["model"])
+        return answer(request, out_tokens=700)
+
+    engine = make(handler, "claude-haiku-5-5")
+    for money in (RAISE["money"], None):
+        used.clear()
+        run = engine.start(NewRun(**RAISE | {"money": money}))
+        await engine.wait(run)
+        view = engine.view(run)
+        assert view["status"] == "done" and view["talks"]["finished"] == 36, view["error"]
+        assert view["spent"] < view["budget"] * 0.5  # the default limit is enough
+        assert {k for k, v in used.items() if v == {"claude-haiku-5-5"}} == ({"Move"} if money else {"Move", "Verdict"})
+    used.clear()
+    await engine.say(run, 0, None, "Hi")  # but your own practice doesn't
+    assert set.union(*used.values()) == {"claude-opus-5-6"}
 
 
 async def test_spending_never_passes_the_limit_and_a_playbook_still_comes(make):

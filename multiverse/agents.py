@@ -49,10 +49,17 @@ def evidence(results: dict) -> list[str]:
 
 
 class ClaudeAgents:
+    """`ai` does what is done once and read closely: the people, openings, reviews, playbook and feedback. `talks` plays
+    and scores the many simulated talks. That is about nine calls in ten, so a cheap model there is most of the saving."""
+
     demo = False
 
-    def __init__(self, ai: Claude):
-        self.ai, self.keep = ai, ai.keep
+    def __init__(self, ai: Claude, talks: Claude | None = None):
+        self.ai, self.talks, self.keep = ai, talks or ai, ai.keep
+
+    def for_practice(self) -> "ClaudeAgents":
+        """The better model for everything: a talk with the person themselves is only a few calls."""
+        return ClaudeAgents(self.ai)
 
     async def cast(self, budget: Budget, s: Situation, n: int) -> list[Secret]:
         system = f"""You design practice partners for a hard conversation.
@@ -99,7 +106,7 @@ actually said and respond to that. {SPOKEN}
   agreement, otherwise "talk". Accept only when pushing further is unlikely to help.
 
 {HONEST}{extra}"""
-        return await self.ai.ask(budget, Move, system, script(talk))
+        return await self.talks.ask(budget, Move, system, script(talk))
 
     async def reply(self, budget: Budget, s: Situation, person: dict, talk: list[dict], note: str) -> Move:
         secret = person["secret"]
@@ -127,7 +134,7 @@ React only to what has been said and what you know. {SPOKEN}
 - action: "accept" if you agree to what they last asked for, "leave" if you end the talk without agreement,
   otherwise "talk" """
         lines = script(talk) + ([f"(Director's note, not spoken: {note})"] if note else [])
-        return await self.ai.ask(budget, Move, system, lines)
+        return await self.talks.ask(budget, Move, system, lines)
 
     async def review(self, budget: Budget, s: Situation, talk: list[dict], outcome: str, n: int) -> Review:
         system = f"""You review a practice conversation to find the moment that mattered most.
@@ -168,7 +175,7 @@ Privately, the other person was dealing with: {person['secret']['pressure']}
 Score 0 to 100. 0: no progress, or things got worse. 50: a real step, such as a firm date to decide.
 100: they got what they wanted and the relationship is intact. Judge what was actually agreed, not how
 polished it sounded. In why, give the reason in one plain sentence."""
-        return await self.ai.ask(budget, Verdict, system, script(talk), effort="medium")
+        return await self.talks.ask(budget, Verdict, system, script(talk), effort="medium")
 
     async def playbook(self, budget: Budget, s: Situation, results: dict, problems: list[str]) -> Playbook:
         fix = "\n\nA checker found problems in your last version. Fix them:\n" + "\n".join(problems) if problems else ""

@@ -37,7 +37,7 @@ class Situation(BaseModel):
 
 class NewRun(Situation):
     rounds: Literal[0, 1, 2] = 2
-    budget: float = Field(default=5.0, ge=0.5, le=50)
+    budget: float = Field(default=1.0, ge=0.5, le=50)
 
 
 # --- agent outputs ---------------------------------------------------------------------------
