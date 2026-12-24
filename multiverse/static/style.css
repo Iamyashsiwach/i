@@ -122,6 +122,15 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 #composer div { display: flex; flex-wrap: wrap; gap: 8px; }
 #composer textarea:read-only { border-color: var(--action); }
 #listen { margin-top: 12px; }
+#call-them { margin-top: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
+#call-them .button { width: 100%; }
+#call { margin-top: 16px; padding: 20px 16px; border: 2px solid var(--action); border-radius: 8px; text-align: center; }
+#call > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 16px 0; }
+#doing { font-size: 1.25rem; font-weight: 600; }
+#call.live #doing::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 10px; border-radius: 50%; background: var(--you); animation: live 1.6s ease-in-out infinite; }
+@keyframes live { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { #call.live #doing::before { animation: none; } }
+#heard { font-family: var(--speech); overflow-wrap: anywhere; }
 details { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--rule); font-size: .9375rem; }
 summary { cursor: pointer; font-weight: 600; min-height: 28px; }
 dl { margin: 8px 0 0; display: grid; gap: 8px; }

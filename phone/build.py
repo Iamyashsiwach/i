@@ -1,6 +1,8 @@
 """Pack the page and its stand-in server into one HTML file that opens on any phone.
 
     uv run python phone/build.py demo.html
+
+With the folder that ears/get.py makes beside that file, the page can also hold a hands-free talk.
 """
 
 import re
@@ -12,13 +14,13 @@ STATIC = HERE.parent / "multiverse" / "static"
 ABOUT = (
     "A practice tool for hard conversations such as asking for a raise. You describe the situation, watch simulated "
     "versions of the other person react across up to 36 branching talks, step in with your own words, and get a one-page "
-    "playbook. Claude plays the talks and gives feedback, or a pre-written demo runs instead. You can speak your lines and hear the talks read aloud. Shown as rows of dots in blue."
+    "playbook. Claude plays the talks and gives feedback, or a pre-written demo runs instead. You can also talk to them hands-free, like a phone call. Shown as rows of dots in blue."
 )
 # Puts back a half-filled form if the page is updated while it is open.
 KEEP_FORM = (HERE / "keep-form.html").read_text()
 
 
-def build() -> str:
+def build(ears: bool = False) -> str:
     page = (STATIC / "index.html").read_text()
 
     def swap(old: str, new: str):
@@ -28,7 +30,8 @@ def build() -> str:
 
     css = (STATIC / "style.css").read_text()
     css += ":root[data-theme=light] { color-scheme: light; }\n:root[data-theme=dark] { color-scheme: dark; }\n"
-    scripts = "".join(f"<script>\n{f.read_text()}</script>\n" for f in (HERE / "prompts.js", HERE / "local.js", STATIC / "voice.js", STATIC / "app.js"))
+    files = [HERE / "prompts.js", HERE / "local.js", STATIC / "voice.js", *([HERE / "ears" / "page.js"] if ears else []), STATIC / "app.js"]
+    scripts = "".join(f"<script>\n{f.read_text()}</script>\n" for f in files)
     page = re.sub(r'<(input|textarea|select) name="(\w+)"', r'<\1 id="f-\2" name="\2"', page)
     page = re.sub(r'<input type="checkbox" name="(\w+)"', r'<input type="checkbox" id="f-\1" name="\1"', page)
     swap("<title>Conversation Multiverse</title>", f'<title>Conversation Multiverse</title>\n<meta name="claude:search" content="{ABOUT}">')
@@ -44,4 +47,5 @@ def build() -> str:
 
 
 if __name__ == "__main__":
-    Path(sys.argv[1]).write_text(build())
+    out = Path(sys.argv[1])
+    out.write_text(build(ears=(out.parent / "ears" / "worker.js").exists()))

@@ -271,6 +271,87 @@ const lines = [{ you: true, person: 1, say: "Hi" }, { you: false, person: 1, say
 """
 
 
+NUMBERS = r"""
+const fs = require("fs"), vm = require("vm"), assert = require("assert"), c = vm.createContext({ console, navigator: {} });
+vm.runInContext(fs.readFileSync(process.argv.at(-1), "utf8") + "\n;globalThis.Ears = Ears;", c);
+for (const [said, digits, unit] of [["I was thinking of twelve percent.", "I was thinking of 12 percent."], ["seven per cent", "7 per cent"], ["Sixty-five thousand, or a hundred and five thousand?", "65000, or 105000?"],
+  ["Twenty five hundred dollars", "2500 dollars"], ["one million two hundred thousand", "1200000"], ["Five days", "5 days", " days"],
+  ["I took on two more projects, and no one else did.", "I took on two more projects, and no one else did."], ["someone, often", "someone, often"]]) assert.equal(c.Ears.digits(said, unit), digits);
+assert(!c.Ears.possible);  // nothing to listen with here
+console.log("ok");
+"""
+
+# The worker with stand-in models: a frame is a voice if it is loud, and its loudness says which word it holds.
+WORKER_CHECK = r"""
+import assert from "node:assert"; import fs from "node:fs"; import { pathToFileURL } from "node:url"; import path from "node:path";
+const dir = process.argv.at(-1), told = [];
+globalThis.postMessage = (x) => { if (!x.loaded) told.push(x); };
+globalThis.fetch = async (url) => new Response(fs.readFileSync(url));
+globalThis.onmessage = null;
+fs.writeFileSync(path.join(dir, "ort.wasm.min.mjs"), `
+  export const env = { wasm: {} };
+  export class Tensor { constructor(type, data) { this.data = data; } }
+  let word;
+  export const InferenceSession = { create: async (b) => ({ inputNames: [], run: async (x) =>
+    b[0] === 1 ? { stateN: 0, output: { data: [Math.max(...x.input.data) > 0 ? 1 : 0] } }
+    : b[0] === 2 ? (word = Math.round(x.input_values.data.reduce((a, b) => Math.max(a, b)) * 10), { last_hidden_state: 0 })
+    : { logits: { data: [0, 0, word < 3 ? 1 : 0, ...[3, 4].map((i) => (i === word ? 1 : 0))] } } }) };`);
+for (const [i, name] of ["vad", "encoder", "decoder"].entries()) fs.writeFileSync(path.join(dir, name + ".json"), JSON.stringify([btoa(String.fromCharCode(i + 1))]));
+fs.writeFileSync(path.join(dir, "words.json"), JSON.stringify(["", "", "", "▁yes", "▁no"]));
+fs.writeFileSync(path.join(dir, "ort-wasm-simd-threaded.wasm"), "x");
+await import(pathToFileURL(path.join(dir, "worker.mjs")));
+let turn = 0;
+/** Plays [milliseconds, word] stretches and returns what the worker said about them. */
+const play = async (...parts) => {
+  told.length = 0;
+  onmessage({ data: { fresh: ++turn } });
+  for (const [ms, word] of parts) for (let i = 0; i < ms / 32; i++) onmessage({ data: new Float32Array(512).fill(word / 10) });
+  await new Promise((r) => setTimeout(r, 60));
+  assert(told.every((x) => x.turn === turn || x.ready), JSON.stringify(told.find((x) => x.failed)));
+  return told.filter((x) => x.said !== undefined).map((x) => x.said);
+};
+const first = (said) => said?.split(" ")[0];
+await new Promise((r) => setTimeout(r, 60));
+assert(told.at(-1).ready);
+let said = await play([320, 0], [500, 3], [1600, 0]);
+assert.equal(said.length, 1); assert.equal(first(said[0]), "yes"); assert(told[0].talking && told[1].heard);
+said = await play([500, 3], [800, 0], [500, 4], [1600, 0]);  // a pause for thought is not the end
+assert.equal(said.length, 1); assert(/^yes.* no/.test(said[0]), said[0]);
+assert.equal((await play([500, 3], [1200, 0])).length, 0);   // not finished yet
+assert.equal((await play([64, 3], [2000, 0])).length, 0);    // a click
+assert.deepEqual(await play([600, 1], [1600, 0]), [""]);     // a voice, but no words: worth asking again
+assert.equal((await play([3000, 0])).length, 0);             // silence
+said = await play([25000, 3], [1600, 0]);                    // someone who never pauses
+assert.equal(said.length, 1); assert.equal(told.filter((x) => x.heard).length, 2);
+console.log("ok");
+process.exit(0);
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
+def test_spoken_numbers():
+    done = subprocess.run(["node", "-e", NUMBERS, str(PHONE / "ears" / "page.js")], capture_output=True, text=True, timeout=30)
+    assert done.stdout.strip() == "ok", done.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
+def test_listening(tmp_path):
+    (tmp_path / "worker.mjs").write_text((PHONE / "ears" / "worker.js").read_text())
+    (tmp_path / "check.mjs").write_text(WORKER_CHECK)
+    done = subprocess.run(["node", str(tmp_path / "check.mjs"), str(tmp_path)], capture_output=True, text=True, timeout=30)
+    assert done.stdout.strip() == "ok", done.stderr
+
+
+def test_page_listens_only_with_the_model_beside_it(tmp_path):
+    page = tmp_path / "page.html"
+    for model in (False, True):
+        if model:
+            (tmp_path / "ears").mkdir()
+            (tmp_path / "ears" / "worker.js").touch()
+        subprocess.run([sys.executable, str(PHONE / "build.py"), str(page)], check=True)
+        assert ("const Ears" in page.read_text()) == model
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
 def test_voice():
     voice = PHONE.parent / "multiverse" / "static" / "voice.js"

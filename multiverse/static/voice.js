@@ -98,7 +98,7 @@ const Voice = (() => {
     read, hush, listen, finish,
     stop() { hush(); finish(); },
     /** iPhones only let a page speak later if it "spoke" during a tap. */
-    warmUp() { if (aloud && !tts && !reading) own?.speak(new SpeechSynthesisUtterance("")); },
+    warmUp(anyway = false) { if ((aloud || anyway) && !tts && !reading) own?.speak(new SpeechSynthesisUtterance("")); },
     get canRead() { return !refused && Boolean(tts || own?.getVoices().length); },
     get canListen() { return Boolean(mic); },
     get reading() { return Boolean(reading); },

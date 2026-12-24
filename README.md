@@ -52,6 +52,17 @@ has one. On a phone, the microphone key on the keyboard lets you speak your line
 the `tts` and `dictation` capabilities uses Claude's voices and gets a Speak button, in the browsers and apps that offer them.
 This has only been tested with stand-ins, not a real voice or microphone.
 
+**Hands-free.** The phone page can hold a practice talk like a phone call: tap once, speak, pause, hear the answer. A small
+speech model ([Moonshine](https://github.com/moonshine-ai/moonshine-js) Tiny) runs in the browser, so the sound stays on the
+device. The words still go to Claude, if Claude is playing. To add it, fetch the model (about 52 MB) and build the page beside it:
+
+    uv run python phone/ears/get.py phone-page/ears
+    uv run python phone/build.py phone-page/index.html
+
+It needs `https` or `localhost`. As a Claude artifact it also needs the `microphone` capability. It understands English only. In a
+small test with computer voices it got about nine words in ten right, and it is weakest on very short phrases. It hasn't been
+tried with a real person, or in Safari.
+
 ## How it works
 
 ```
