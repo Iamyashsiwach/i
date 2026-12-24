@@ -480,6 +480,7 @@
     if (runs.some((r) => r.ai && r.status === "running")) throw new Refused("Claude is still playing another rehearsal. Let it finish or stop it first.");
   }
 
+  let lastMade = 0;
   function create(body) {
     const text = (x) => String(x ?? "").trim(), m = body.money && { ...body.money, unit: text(body.money.unit) };
     const situation = { you: text(body.you), them: text(body.them), goal: text(body.goal), facts: body.facts, money: m || null };
@@ -490,7 +491,8 @@
       const same = runs.find((r) => r.people.length && r.status !== "running" && JSON.stringify(r.situation) === JSON.stringify(situation));
       if (same) return { id: same.id };
     }
-    const id = "r" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+    lastMade = Math.max(Date.now(), lastMade + 1);  // never the same twice, so ids sort by age
+    const id = "r" + lastMade.toString(36) + Math.floor(Math.random() * 1e6).toString(36);
     const run = { id, ai: Boolean(body.ai), practice: Boolean(body.practice), situation, rounds: body.practice ? 0 : body.rounds, status: "running", error: null, playbook: null, people: [], nodes: [] };
     if (run.ai) onlyOne();
     runs = [run, ...runs];
