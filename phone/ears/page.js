@@ -2,7 +2,7 @@
 // The page's side of listening: the microphone, and the worker that writes down what it hears.
 const Ears = (() => {
   const MB = 52, PATIENCE = 180000;  // the download, and how long nobody may speak
-  let worker = null, loading = null, progress = null, context = null, stream = null;
+  let worker = null, loading = null, progress = null, context = null, stream = null, meter = null;
   const ELSEWHERE = "Pages can't use the microphone inside the Claude app. Copy this page's link, paste it into Safari or Chrome, and sign in to Claude there.";
   let hearing = null;  // the turn being listened to: { now, done, fail, timer }
   let turn = 0;
@@ -60,7 +60,10 @@ const Ears = (() => {
     if (context !== mine) return;
     const mic = new AudioWorkletNode(mine, "mic");
     mic.port.onmessage = ({ data }) => { if (hearing) worker?.postMessage(data, [data.buffer]); };
-    mine.createMediaStreamSource(stream).connect(mic).connect(mine.destination);  // silent, but unconnected it may not run
+    const source = mine.createMediaStreamSource(stream);
+    source.connect(mic).connect(mine.destination);  // silent, but unconnected it may not run
+    source.connect(meter = mine.createAnalyser());
+    meter.fftSize = 512;
     await load();
   }
 
@@ -85,7 +88,7 @@ const Ears = (() => {
     hearing?.done(null);
     stream?.getTracks().forEach((x) => x.stop());
     context?.close().catch(() => {});
-    stream = context = null;
+    stream = context = meter = null;
   }
 
   const ONES = "one two three four five six seven eight nine".split(" ");
@@ -121,6 +124,13 @@ const Ears = (() => {
 
   return {
     wake, open, hear, close, digits,
+    /** How loud it is right now, from 0 to 1, so that the page can show that it hears you. */
+    get level() {
+      if (!meter) return 0;
+      const wave = new Float32Array(meter.fftSize);
+      meter.getFloatTimeDomainData(wave);
+      return Math.min(1, Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length) * 6);
+    },
     possible: Boolean(navigator.mediaDevices?.getUserMedia && globalThis.AudioWorkletNode && globalThis.Worker && globalThis.WebAssembly),
     /** Why it probably won't work here, if so. An app's built-in browser gives itself away by what it calls itself. */
     get blocked() {

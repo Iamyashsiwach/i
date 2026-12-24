@@ -16,6 +16,18 @@ function svg(tag, attrs) {
   return el;
 }
 
+const ICONS = {
+  back: "M15 5l-7 7 7 7",
+  mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21",
+};
+function icon(name) {
+  const el = svg("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" });
+  el.append(svg("path", { d: ICONS[name] }));
+  return el;
+}
+const face = (name) => h("span", { className: "face", ariaHidden: "true", textContent: [...name][0]?.toUpperCase() });
+const narrow = matchMedia("(max-width: 960px)");  // where each talk is a page of its own, as in style.css
+
 async function api(path, body) {
   const options = body === undefined ? {} : {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
@@ -115,14 +127,14 @@ $("form").addEventListener("submit", (event) => {
 
 // Straight into a call. The quick pre-written rehearsal makes the people at once, and Claude still answers you if it can.
 let callNext = null;  // the rehearsal to start talking in as soon as it is on screen
-$("talk-now").addEventListener("click", () => {
+for (const button of document.querySelectorAll(".talk-now")) button.addEventListener("click", () => {
   const f = $("form");
   if (!Ears.possible) return complain(new Error(Ears.blocked));
   if (![f.you, f.them, f.goal].some((x) => x.value.trim())) fillIn(EXAMPLES.raise);
   if (!f.reportValidity()) return;
   Voice.warmUp(true);
   Ears.wake();
-  act($("talk-now"), async () => {
+  act(button, async () => {
     const id = await begin({ rounds: 0, ai: false });
     for (let run; (run = await api("/runs/" + id)).status === "running" && !run.people.length;) await new Promise((r) => setTimeout(r, 50));
     location.hash = callNext = id;
@@ -142,21 +154,18 @@ async function route() {
   $("setup").hidden = Boolean(id);
   $("run").hidden = true;
   $("new-link").hidden = !id;
-  listPast(id);
+  if (!id) listPast();
   if (id) await poll(id);
   backToCall(id);
 }
 
-async function listPast(current) {
+async function listPast() {
   try {
     const runs = await api("/runs");
-    document.querySelector(".past").hidden = !runs.length;
-    $("past").replaceChildren(
-      h("option", { value: "", textContent: "Choose one" }),
-      ...runs.map((r) => h("option", { value: r.id, selected: r.id === current, textContent: r.goal.slice(0, 60) })));
+    $("past-box").hidden = !runs.length;
+    $("past").replaceChildren(...runs.map((r) => h("li", {}, h("a", { href: "#" + r.id }, h("span", { textContent: r.goal }), icon("back")))));
   } catch (e) { complain(e); }
 }
-$("past").addEventListener("change", () => { location.hash = $("past").value; });
 
 async function poll(id) {
   // ponytail: refetches the whole tree each second. A few hundred short rows on localhost; stream changes if it grows.
@@ -302,19 +311,43 @@ function select(id) {
   hangUp();
   state.selected = id;
   state.reply = null;
+  openTalk();
   renderTree();
   renderScript();
-  if (matchMedia("(max-width: 960px)").matches) $("script").scrollIntoView({ block: "start" });
+  if (narrow.matches) {
+    const here = $("script").querySelector(".here");
+    if (here) here.scrollIntoView({ block: "center" }); else scrollTo(0, 0);
+  }
 }
+
+/** On a phone a talk is a page of its own, so the phone's Back button should leave the talk, not the rehearsal. */
+function openTalk() {
+  if (narrow.matches && !$("run").classList.contains("reading")) history.pushState({ talk: true }, "");
+}
+function closeTalk() {
+  const row = document.querySelector(".row[aria-pressed=true]")?.dataset.key;
+  hangUp();
+  Object.assign(state, { selected: null, reply: null });
+  renderTree();
+  renderScript();
+  const back = row && document.querySelector(`[data-key="${CSS.escape(row)}"]`);
+  back?.focus({ preventScroll: true });
+  if (back) back.scrollIntoView({ block: "center" }); else scrollTo(0, 0);
+}
+/** Leave by the same way as the phone's Back button, so that the two never disagree about where you are. */
+const leaveTalk = () => (history.state?.talk ? history.back() : closeTalk());
+addEventListener("popstate", () => { if (state.run && !history.state?.talk && $("run").classList.contains("reading") && narrow.matches) closeTalk(); });
 
 function renderTree() {
   const run = state.run, ROW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
   const focused = document.activeElement?.dataset?.key;
   const chosen = new Set(state.selected ? talkOf(state.selected).map((n) => n.id) : []);
-  $("tree").replaceChildren(...run.people.map((person) => {
-    const { talks, place } = layout(person.idx);
-    const deepest = Math.max(11, ...[...place.values()].map((p) => p.depth));
-    const x = (p) => 2 + (p.depth / deepest) * 95, y = (p) => p.row * ROW + ROW / 2;
+  const drawn = run.people.map((person) => layout(person.idx));
+  // One scale for everybody. It leaves room to grow while the talks are going on, so that they don't shrink as you watch.
+  const deepest = Math.max(run.status === "running" ? 11 : 3, ...drawn.flatMap(({ place }) => [...place.values()].map((p) => p.depth)));
+  $("tree").replaceChildren(...run.people.map((person, i) => {
+    const { talks, place } = drawn[i];
+    const x = (p) => 3 + (p.depth / deepest) * 92, y = (p) => p.row * ROW + ROW / 2;
     const height = talks.length * ROW;
     const lines = svg("svg", { viewBox: `0 0 100 ${height || 1}`, preserveAspectRatio: "none", "aria-hidden": "true" });
     const dots = [];
@@ -331,7 +364,7 @@ function renderTree() {
         const live = n.status === "open" && n === talk.nodes.at(-1) && run.status === "running" && n.round !== HUMAN;
         const dot = h("button", {
           type: "button", tabIndex: -1, ariaHidden: "true",
-          className: ["dot", n.speaker, live && "live", chosen.has(n.id) && "path", n.id === state.selected && "on"].filter(Boolean).join(" "),
+          className: ["dot", n.speaker, live && "live", n === talk.nodes.at(-1) && "last", chosen.has(n.id) && "path", n.id === state.selected && "on"].filter(Boolean).join(" "),
           onclick: () => select(n.id), onmouseenter: (e) => tip(e, n), onmouseleave: () => tip(),
         });
         dot.style.cssText = `left:${x(at)}%;top:${y(at)}px`;
@@ -349,8 +382,8 @@ function renderTree() {
     const graph = h("div", { className: "graph" }, lines, ...dots);
     graph.style.height = height + "px";
     return h("section", { className: "person" },
-      h("div", { className: "person-head" }, h("h2", { textContent: person.name }),
-        h("button", { type: "button", className: "link", "data-key": "p" + person.idx, textContent: "Practice with them yourself", onclick: () => stepIn(person.idx, null) })),
+      h("div", { className: "person-head" }, face(person.name), h("h2", { textContent: person.name }),
+        h("button", { type: "button", className: "button quiet", "data-key": "p" + person.idx, textContent: "Practice", ariaLabel: `Practice with ${person.name} yourself`, onclick: () => stepIn(person.idx, null) })),
       h("div", { className: "lines" + (chosen.size ? " picked" : "") }, graph, h("div", { className: "rows" }, ...rows)));
   }));
   if (!run.people.length && run.status === "running") $("tree").append(h("p", { textContent: "Creating the people you'll talk to…" }));
@@ -372,8 +405,12 @@ function stepIn(person, parent, text = "") {
   hangUp();
   state.reply = { person, parent };
   if (parent === null) state.selected = null;
+  openTalk();
   renderTree();
   renderScript();
+  if (narrow.matches) {
+    if (parent === null) scrollTo(0, 0); else $("composer").scrollIntoView({ block: "nearest" });
+  }
   $("composer").text.value = text;
   // On a phone, focusing the box opens the keyboard over the button that saves you from typing.
   const talk = !text && canCall() && matchMedia("(pointer: coarse)").matches;
@@ -386,13 +423,15 @@ function renderScript() {
   // Your own conversation carries on by itself while the other person has the last word.
   if (!state.reply && last && last.round === HUMAN && last.status === "open" && last.speaker === "them") state.reply = { person: last.person, parent: last.id };
   const reply = state.reply;
+  $("run").classList.toggle("reading", Boolean(reply || last));
   if (!reply && !last) {
     box.replaceChildren(h("p", { className: "result", textContent: "Pick a conversation to read it. You can step in at any point and try your own words." }));
     return;
   }
   const talk = reply ? (reply.parent === null ? [] : pathTo(reply.parent)) : talkOf(state.selected);
   const person = run.people[reply ? reply.person : last.person], end = talk.at(-1);
-  const parts = [h("h2", { textContent: person.name })];
+  const parts = [h("button", { type: "button", className: "back", onclick: leaveTalk }, icon("back"), "All conversations"),
+    h("div", { className: "chat-head" }, face(person.name), h("h2", { textContent: person.name }))];
   if (!reply) parts.push(h("p", { className: "result", textContent: explain(end) }));
   if (talk.length) {
     const listen = h("button", { type: "button", id: "listen", className: "button quiet", onclick: () => {
@@ -414,9 +453,6 @@ function renderScript() {
   else if (reply) parts.push(composer(reply, talk));
   if (run.can_ask && end?.round === HUMAN && end.speaker === "them") parts.push(howDidIDo(end));
   if (person.secret) parts.push(secrets(person));
-  parts.push(h("button", { type: "button", className: "link back", textContent: "Back to all conversations", onclick: () => {
-    (document.querySelector(".row[aria-pressed=true]") ?? $("tree")).scrollIntoView({ block: "center" });
-  } }));
   box.replaceChildren(...parts);
   showVoice();
   if (state.call && document.activeElement === document.body) $("hang-up").focus({ preventScroll: true });  // redrawing took the focus away
@@ -497,7 +533,7 @@ async function say(reply, text) {
 // Only the phone page can listen (phone/ears), so elsewhere there is no `Ears` and none of this shows.
 const CALLING = "multiverse-calling";
 const canCall = () => typeof Ears !== "undefined";
-$("talk").hidden = !canCall();
+$("talk").hidden = $("talk-own").hidden = !canCall();
 /** Beside each hands-free button, say if it probably won't work here, and what to do. Never just hide the button. */
 function showBlocked() {
   for (const p of canCall() ? document.querySelectorAll(".blocked") : []) {
@@ -536,6 +572,11 @@ async function callThem(reply) {
     if (!on()) return;
     try { sessionStorage.removeItem(CALLING); } catch { /* storage is off */ }
     navigator.wakeLock?.request("screen").then((lock) => { if (on()) call.lock = lock; else lock.release(); }, () => {});
+    requestAnimationFrame(function pulse() {
+      if (!on()) return;
+      $("call")?.style.setProperty("--level", Ears.level.toFixed(2));
+      requestAnimationFrame(pulse);
+    });
     await tell(reply.parent === null ? "They're listening. How would you open?" : "Go ahead.");
     while (on()) {
       now("Listening. Just talk.", "", true);
@@ -610,7 +651,8 @@ function backToCall(id) {
 function callPanel() {
   const orders = ["“start over”", state.run.can_ask && "“how did I do”", "“stop listening”"].filter(Boolean);
   return h("div", { id: "call" },
-    h("p", { className: "hint", textContent: `The other person: ${state.call.name}` }),
+    h("h2", { textContent: state.call.name }),
+    h("div", { id: "orb", ariaHidden: "true" }, icon("mic"), h("b", {}, h("i"), h("i"), h("i"))),
     h("p", { id: "doing", role: "status" }),
     h("p", { id: "heard" }),
     h("div", {},
@@ -627,13 +669,13 @@ function showCall() {
     $("call").scrollIntoView({ block: "nearest" });
   }
   $("heard").textContent = heard;
-  $("call").classList.toggle("live", live);
+  $("call").dataset.turn = live ? "you" : Voice.reading ? "them" : "";
   $("cut-in").hidden = !Voice.reading;
 }
 
 function composer(reply, talk) {
   const send = h("button", { className: "button", textContent: "Send" });
-  const text = h("textarea", { name: "text", rows: 3, required: true, maxLength: 2000 });
+  const text = h("textarea", { name: "text", rows: 2, required: true, maxLength: 2000 });
   text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
   const speak = h("button", { type: "button", id: "speak", className: "button quiet", onclick: () => {
     complain(null);
@@ -644,12 +686,13 @@ function composer(reply, talk) {
     hangUp();
     state.reply = null;
     if (talk.at(-1)?.round === HUMAN) state.selected = null;
+    if (narrow.matches && !state.selected) return leaveTalk();
     renderTree();
     renderScript();
   } });
   const form = h("form", { id: "composer" },
     h("div", { id: "call-them" },
-      h("button", { type: "button", className: "button", textContent: "Talk hands-free", onclick: () => callThem(reply) }),
+      h("button", { type: "button", className: "button", onclick: () => callThem(reply) }, icon("mic"), "Talk hands-free"),
       h("p", { className: "hint", textContent: "Tap once, then just talk. Your voice is turned into text on this device. The first time downloads about 52 MB." }),
       h("p", { className: "blocked", hidden: true })),
     h("label", {}, talk.length ? "Your reply" : "How would you open?", text),
@@ -718,11 +761,11 @@ function renderBook() {
         return [h("span", { textContent: o.tactic }), h("div", {}, bar), h("b", { textContent: Math.round(o.average * 100) + "%" })];
       }))),
     h("section", {}, h("h2", { textContent: "Lines that helped" }), h("ul", {}, ...book.use.map((x) => h("li", {}, ...line(x, x.say, x.when).filter(Boolean))))),
-    h("section", {}, h("h2", { textContent: "Lines that backfired" }), h("ul", {}, ...book.avoid.map((x) => h("li", {}, ...line({}, x.line, x.what_happened).filter(Boolean))))),
+    h("section", { className: "bad" }, h("h2", { textContent: "Lines that backfired" }), h("ul", {}, ...book.avoid.map((x) => h("li", {}, ...line({}, x.line, x.what_happened).filter(Boolean))))),
     h("section", {}, h("h2", { textContent: "If they say no" }), h("ul", {}, ...book.if_no.map((x) => h("li", {},
-      h("p", { className: "why", textContent: `When they say something like “${x.they_say}”` }), ...line(x, x.you_say).filter(Boolean))))),
-    h("p", { className: "fine", textContent: (run.demo ? "This is a demo playbook made of canned lines, so don't rely on it. " : run.checked ? "AI wrote these lines, and a second check looked for made-up facts and pressure tactics. " : "These lines couldn't be checked for made-up facts, so read them with care. ")
-      + "These were practice partners. The real person may react differently." }), copy);
+      h("p", { className: "say they" }, h("span", { className: "sr", textContent: "They say: " }), x.they_say), ...line(x, x.you_say).filter(Boolean))))),
+    h("div", { className: "fine" }, copy, h("p", { textContent: (run.demo ? "This is a demo playbook made of canned lines, so don't rely on it. " : run.checked ? "AI wrote these lines, and a second check looked for made-up facts and pressure tactics. " : "These lines couldn't be checked for made-up facts, so read them with care. ")
+      + "These were practice partners. The real person may react differently." })));
 }
 
 /** The playbook as plain text, to keep in your notes. */
@@ -741,6 +784,7 @@ function bookText({ situation, playbook: b }) {
 
 function render() {
   const run = state.run, running = run.status === "running", { finished, expected } = run.talks;
+  const agreed = run.nodes.filter((n) => n.status === "agreed" && n.round !== HUMAN).length;
   document.title = `${run.goal ?? run.situation.goal} · Conversation Multiverse`;
   $("run").hidden = false;
   $("goal").textContent = run.situation.goal;
@@ -750,10 +794,12 @@ function render() {
   const doing = run.doing ? ` ${run.doing} (message ${run.calls} of about ${Math.max(run.about, run.calls)}).` : "";
   $("progress").textContent = {
     running: run.paused ? "Paused. Set ANTHROPIC_API_KEY and restart the app to go on." : finished < expected || doing ? `${finished} of ${expected} conversations finished.${doing}` : "Writing your playbook…",
-    done: `${finished} conversations finished.${second}`,
+    done: `${finished} conversations finished, ${agreed} in agreement.${second}`,
     stopped: `Stopped after ${finished} conversation${finished === 1 ? "" : "s"}.`,
     failed: run.error,
   }[run.status] + spent;
+  $("bar").hidden = !running;
+  Object.assign($("bar"), { max: expected || 1, value: finished });
   $("stop").hidden = !running;
   $("continue").hidden = !run.can_continue;
   showNote();
@@ -784,7 +830,7 @@ async function configure() {
   } catch (e) { complain(e); }
 }
 
-addEventListener("hashchange", route);
+addEventListener("hashchange", () => { scrollTo(0, 0); route(); });
 addEventListener("config", configure);
 (async () => {
   showMoney();
