@@ -45,3 +45,9 @@ def test_data_survives_reopening(store, run, tmp_path):
     assert again.run(run)["spent"] == 0.5
     assert again.people(run)[0]["secret"]["name"] == "Asha"
     assert len(again.nodes(run)) == 1
+
+
+def test_a_file_from_an_earlier_version_still_opens(store, run, tmp_path):
+    store.add(run, 0, None, "you", "hi")
+    store.db.execute("ALTER TABLE nodes DROP COLUMN feedback")
+    assert Store(tmp_path / "t.db").nodes(run)[0] | {"feedback": None} == Store(tmp_path / "t.db").nodes(run)[0]

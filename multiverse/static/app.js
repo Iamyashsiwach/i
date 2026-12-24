@@ -226,6 +226,7 @@ async function route() {
   const id = location.hash.slice(1);
   Object.assign(state, { run: null, seen: "", selected: null, reply: null, watched: false });
   $("delete").textContent = DELETE;
+  $("delete-all").textContent = DELETE_ALL;
   showNote();
   $("setup").hidden = Boolean(id);
   $("run").hidden = true;
@@ -324,14 +325,23 @@ $("continue").addEventListener("click", () => act($("continue"), async () => {
   await poll(id);
 }));
 
-const DELETE = "Delete this rehearsal";
-$("delete").addEventListener("click", () => {
-  if ($("delete").textContent === DELETE) {
-    $("news").textContent = $("delete").textContent = "Tap again to delete it for good";
-    setTimeout(() => { $("delete").textContent = DELETE; }, 5000);
-    return;
-  }
-  act($("delete"), async () => { await api(`/runs/${state.run.id}/delete`, {}); location.hash = ""; });
+const DELETE = "Delete this rehearsal", DELETE_ALL = "Delete all my rehearsals";
+/** Deleting takes two taps. */
+function onSecondTap(button, label, again, work) {
+  button.addEventListener("click", () => {
+    if (button.textContent !== label) return act(button, work);
+    $("news").textContent = button.textContent = again;
+    setTimeout(() => { button.textContent = label; }, 5000);
+  });
+}
+onSecondTap($("delete"), DELETE, "Tap again to delete it for good", async () => { await api(`/runs/${state.run.id}/delete`, {}); location.hash = ""; });
+onSecondTap($("delete-all"), DELETE_ALL, "Tap again to delete everything for good", async () => {
+  try {
+    for (let runs; (runs = await api("/runs")).length;) for (const { id } of runs) await api(`/runs/${id}/delete`, {});  // the list may hold only the newest
+    feedback.clear();
+    fillIn({});
+    $("news").textContent = $("delete-all").textContent = "Everything was deleted";
+  } finally { await listPast(); }
 });
 /** The same situation again, to change something or to play it out in full. */
 $("again").addEventListener("click", () => {
@@ -533,7 +543,7 @@ function renderScript() {
   const talk = reply ? (reply.parent === null ? [] : pathTo(reply.parent)) : talkOf(state.selected);
   const person = run.people[reply ? reply.person : last.person], end = talk.at(-1);
   const parts = [h("button", { type: "button", className: "back", onclick: () => leaveTalk() }, icon("back"), "Conversations"),
-    h("div", { className: "chat-head" }, face(person.name), h("h2", { textContent: person.name }))];
+    h("div", { className: "chat-head" }, face(person.name), h("h2", { textContent: person.name, ariaLevel: narrow.matches ? "1" : "2" }))];  // on a phone this is a page of its own
   if (!reply) parts.push(h("p", { className: "result", textContent: explain(end) }));
   if (talk.length) {
     const listen = h("button", { type: "button", id: "listen", className: "button quiet", onclick: () => {
@@ -1001,7 +1011,8 @@ async function configure() {
     $("budget-field").hidden = !state.config.model;
     if ($("who-field").hidden && state.config.claude) $("form").rounds.value = "0";
     $("who-field").hidden = !state.config.claude;
-    $("kept").textContent = { account: "Kept privately in your Claude account, so they are on your other devices too.", browser: "Kept only in this browser, which may forget them when it closes." }[state.config.kept] ?? "";
+    const kept = { account: "Kept privately in your Claude account, so they are on your other devices too.", browser: "Kept only in this browser, which may forget them when it closes.", computer: "Kept only on this computer." }[state.config.kept];
+    for (const p of document.querySelectorAll(".kept")) p.textContent = kept ? (p.closest("details") ? "Rehearsals are k" + kept.slice(1) : kept) : "";
     showNote();
     showUsage();
   } catch (e) { complain(e); }

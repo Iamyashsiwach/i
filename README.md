@@ -14,23 +14,24 @@ did. At the end you get a one-page playbook.
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which also fetches Python if you don't have it.
 
 ```bash
-uv run python -m multiverse.server
+uvx --from git+https://github.com/iamyashsiwach/i conversation-multiverse
 ```
 
-Open http://127.0.0.1:8000. Without an API key it starts in **demo mode**: canned lines, no AI, no cost.
+Open http://127.0.0.1:8000. Without an API key it starts in **demo mode**: canned lines, no AI, no cost. In a copy of this
+repository, `uv run conversation-multiverse` does the same.
 
 For real rehearsals, connect it to Claude in one of these ways and restart:
 
 ```bash
-ant auth login && export MULTIVERSE_DEMO=0   # ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-export ANTHROPIC_API_KEY=your-key            # or use an API key
+export ANTHROPIC_API_KEY=your-key            # an API key
+ant auth login && export MULTIVERSE_DEMO=0   # or the ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
 | Setting | What it does |
 |---|---|
 | `MULTIVERSE_MODEL` | Which Claude model to use. Default `claude-opus-5-6`. `claude-sonnet-5-6` costs half as much and `claude-haiku-5-5` far less. |
 | `MULTIVERSE_DEMO` | `1` forces demo mode, `0` forces real AI. |
-| `MULTIVERSE_DATA` | Where rehearsals are saved. Default `data/`. |
+| `MULTIVERSE_DATA` | Where rehearsals are saved. Default `~/.conversation-multiverse`, or `data/` if you already have some there. |
 | `PORT` | Default `8000`. |
 
 **Cost.** Every rehearsal has a spending limit, $5 unless you change it. A full rehearsal on the default
@@ -41,31 +42,27 @@ filter makes Claude retry a message on another model, which can add a few cents 
 **Privacy.** Rehearsals are saved only on your computer, but in AI mode what you type is sent to Anthropic to
 get answers. The default model requires Anthropic to keep requests for 30 days. Leave out names you wouldn't share.
 
-**On a phone.** `uv run python phone/build.py demo.html` packs the app into one file that runs in any recent phone
-browser with nothing installed. On its own it is the pre-written demo. If you publish the file as a Claude artifact
-that declares the `sample` capability, Claude plays the talks, writes the playbook and gives feedback, with no API key.
-That uses the Claude plan of whoever has the page open. To keep it to about 11 messages for 12 talks (27 for 36), many
-talks share one message and each talk is shorter than in the full app. This mode has only been tested with stand-in answers.
+## On a phone
 
-The page saves rehearsals in the browser, and some browsers forget those when they close. If the artifact also declares the
-`db` and `user` capabilities, rehearsals are kept in a part of the artifact's database that only the signed-in person can read,
-and show up on their other devices. If you change the same rehearsal on two devices at once, the last one to save wins.
+`uv run python phone/build.py demo.html` packs the app into one file that runs in a recent phone browser with nothing
+installed. On its own it is the pre-written demo. As a Claude artifact it can do more, depending on what the artifact declares:
 
-**Voice.** You can have any talk, the playbook, or just the replies in your own practice, read aloud. This uses the browser's own voice if it
-has one. On a phone, the microphone key on the keyboard lets you speak your lines. A Claude artifact that also declares
-the `tts` and `dictation` capabilities uses Claude's voices and gets a Speak button, in the browsers and apps that offer them.
-This has only been tested with stand-ins, not a real voice or microphone.
+| Capability | What it adds |
+|---|---|
+| `sample` | Claude plays the talks, writes the playbook and gives feedback, with no API key. This uses the plan of whoever has the page open: about 11 messages for 12 talks, 27 for 36. |
+| `db` and `user` | Rehearsals are kept in a part of the artifact's database that only the signed-in person can read, and show up on their other devices. Otherwise they stay in the browser, and some browsers forget them when they close. |
+| `tts` and `dictation` | Claude's voices, and a Speak button. Otherwise it uses the browser's own voice, if it has one. |
+| `microphone` | Hands-free talks, if the speech model is there too. |
 
-**Hands-free.** The phone page can hold a practice talk like a phone call: tap once, speak, pause, hear the answer. A small
-speech model ([Moonshine](https://github.com/moonshine-ai/moonshine-js) Tiny) runs in the browser, so the sound stays on the
-device. The words still go to Claude, if Claude is playing. To add it, fetch the model (about 52 MB) and build the page beside it:
+**Hands-free** is a practice talk held like a phone call: tap once, speak, pause, hear the answer. A small speech model
+([Moonshine](https://github.com/moonshine-ai/moonshine-js) Tiny) runs in the browser, so the sound stays on the device. The words
+still go to Claude, if Claude is playing. To add it, fetch the model (about 52 MB) and build the page beside it:
 
     uv run python phone/ears/get.py phone-page/ears
     uv run python phone/build.py phone-page/index.html
 
-It needs `https` or `localhost`. As a Claude artifact it also needs the `microphone` capability. It understands English only. In a
-small test with computer voices it got about nine words in ten right, and it is weakest on very short phrases. Real use so
-far is one short try on a phone.
+It needs `https` or `localhost`, and understands English only. In a small test with computer voices it got about nine words in ten
+right, and it is weakest on very short phrases.
 
 ## How it works
 
@@ -86,8 +83,7 @@ cast ─▶ open ─▶ play every talk ─▶ review ─▶ write playbook ─�
 
 [LangGraph](https://langchain-ai.github.io/langgraph/) runs these steps in parallel and saves progress, so a
 rehearsal cut off by a crash carries on after a restart. One you stopped, or that ran into a problem, has a Continue
-button. Every message is a row in SQLite that points to the
-one before it, which is why any point can be split.
+button. Every message is a row in SQLite that points to the one before it, which is why any point can be split.
 
 **Scoring.** For money talks: `(deal - today) / (hidden limit - today)`. 100% is the best that person could
 ever have given, and no deal is 0%. If the simulated person agrees past their limit, code rejects it. Other
@@ -105,8 +101,10 @@ No result is quoted here because it hasn't been run with real AI yet.
 
 ## Limits
 
-- The people are simulated. This is practice, not a prediction of what your boss will say.
+- The people are simulated. This is practice, not advice, and not a prediction of what your boss will say.
 - There is no login. It only answers on your own computer, so don't put it on the internet as it is.
+- The parts that use real AI are tested with stand-in answers. They have had little real use so far, and so has the phone page.
+- On the phone page, if you change the same rehearsal on two devices at once, the last one to save wins.
 
 ## Tests
 

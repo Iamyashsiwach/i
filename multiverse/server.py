@@ -1,8 +1,9 @@
-"""The web app. Start it with `uv run python -m multiverse.server`."""
+"""The web app. Start it with `uv run conversation-multiverse`."""
 
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
 import anthropic
 import uvicorn
@@ -35,7 +36,7 @@ def live_agents() -> ClaudeAgents | None:
 
 @asynccontextmanager
 async def open_engine(data: Path, pace: float = 0):
-    data.mkdir(parents=True, exist_ok=True)
+    data.mkdir(mode=0o700, parents=True, exist_ok=True)  # private talks: not for other people on this computer
     async with AsyncSqliteSaver.from_conn_string(str(data / "steps.db")) as saver:
         engine = Engine(Store(data / "multiverse.db"), saver, demo=DemoAgents(pace), live=live_agents())
         try:
@@ -44,19 +45,22 @@ async def open_engine(data: Path, pace: float = 0):
             await engine.close()
 
 
+Id = Annotated[int, Field(ge=0, lt=2**63)]  # what SQLite can hold
+
+
 class Say(BaseModel):
     person: int
-    parent: int | None
+    parent: Id | None
     text: str = Field(max_length=2000)
 
 
 class Stuck(BaseModel):
     person: int
-    parent: int | None
+    parent: Id | None
 
 
 class About(BaseModel):
-    node: int
+    node: Id
 
 
 def create_app(data: Path, pace: float = 0.35) -> FastAPI:
@@ -67,14 +71,19 @@ def create_app(data: Path, pace: float = 0.35) -> FastAPI:
             engine.resume_all()
             yield
 
-    app = FastAPI(title="Conversation Multiverse", lifespan=lifespan)
+    app = FastAPI(title="Conversation Multiverse", lifespan=lifespan, openapi_url=None)  # which also turns off /docs
     # There is no login, so only answer requests addressed to this machine.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
     @app.middleware("http")
-    async def content_policy(request: Request, call_next):
+    async def guard(request: Request, call_next):
+        # Another website open in the same browser could try to use the app too. The browser says who is asking.
+        if request.method == "POST" and request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+            return JSONResponse({"detail": "Only the app's own page can do that."}, 403)
         response = await call_next(request)
         response.headers["Content-Security-Policy"] = "default-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-cache"  # ask each time, so an update never mixes old and new files
         return response
 
     def problem(status: int):
@@ -102,7 +111,7 @@ def create_app(data: Path, pace: float = 0.35) -> FastAPI:
     @app.get("/api/config")
     async def config():
         live = app.state.engine.live
-        return {"demo": live is None, "model": live.ai.model if live else None}
+        return {"demo": live is None, "model": live.ai.model if live else None, "kept": "computer"}
 
     @app.get("/api/runs")
     async def runs():
@@ -155,8 +164,16 @@ def create_app(data: Path, pace: float = 0.35) -> FastAPI:
     return app
 
 
+def data_folder() -> Path:
+    if chosen := os.environ.get("MULTIVERSE_DATA"):
+        return Path(chosen)
+    old = Path("data")  # where it was before the app could be installed
+    return old if (old / "multiverse.db").exists() else Path.home() / ".conversation-multiverse"
+
+
 def main():
-    data = Path(os.environ.get("MULTIVERSE_DATA", "data"))
+    data = data_folder()
+    print(f"Rehearsals are kept in {data.resolve()}")
     uvicorn.run(create_app(data), host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
 
 

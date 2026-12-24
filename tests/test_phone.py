@@ -225,11 +225,11 @@ const account = () => {
     a.writes++;
     if (!a.down) change(); else a.tell([[id, {}]]);  // a page sees its own write at once, before it is known to have arrived
     await tick();
-    if (a.down) { a.tell(); throw { code: "unavailable" }; }
+    if (a.down) { a.tell(); throw { code: a.down }; }
     a.tell();
   };
   const collection = (path) => (assert.equal(path, "data/users/me"), {
-    onSnapshot: (f) => { if (a.cached) f(snap([], true)); if (a.snapshots) setTimeout(() => { seen.add(f); f(snap()); }, 5); },
+    onSnapshot: (f) => { if (a.cached) f(snap([], true)); if (a.snapshots) setTimeout(() => { seen.add(f); f(snap()); }, 5); return () => seen.delete(f); },
     doc: (id) => ({ set: (x) => { assert(!("kept" in x)); return write(id, () => docs.set(id, structuredClone(x))); }, delete: () => write(id, () => docs.delete(id)) }),
   });
   a.claude = { use: async (name) => ({ db: { collection }, user: { id: async () => "me" } })[name] ?? null };
@@ -268,16 +268,21 @@ const start = async (api, body = {}) => (await api("/runs", { ...base, ...body }
   api = device(closed, a.claude); await tick(20); assert.deepEqual(await api.ids(), []);
 
   // The account fails: nothing is lost here, a deletion says so, and it all goes along the next time.
-  a.down = true;
+  a.down = "unavailable";
   const third = await start(api, { goal: "third" }); await finish(api, third); assert.deepEqual(await api.ids(), [third], "a failed save lost the only copy"); assert(!a.docs.has(third));
   a.down = false; api = device(closed, a.claude); await tick(30); assert(a.docs.has(third)); assert.deepEqual(await api.ids(), [third]);
-  a.down = true; const no = await api(`/runs/${third}/delete`, {}); assert(no.status === 502 && /Claude account/.test(no.data.detail)); assert.deepEqual(await api.ids(), [third]);
+  a.down = "unavailable"; const no = await api(`/runs/${third}/delete`, {}); assert(no.status === 502 && /Claude account/.test(no.data.detail)); assert.deepEqual(await api.ids(), [third]);
   await api(`/runs/${third}/say`, { person: 0, parent: null, text: "Hi" }); await tick(10); a.down = false;
   api = device(closed, a.claude); await tick(30); assert.equal(a.docs.get(third).nodes.at(-1).round, -1, "the newer copy here should win");
   const writes = a.writes; api = device(closed, a.claude); await tick(30); assert.equal(a.writes, writes, "opening the page wrote something that was there already");
 
   // An old copy from an earlier visit proves nothing.
   a.docs.delete(third); a.cached = true; a.snapshots = false; api = device(closed, a.claude); await tick(20); assert.deepEqual(await api.ids(), [third]);
+
+  // Someone the page was shared with, who may look but not save: nothing is promised, tried again and again, or lost.
+  const b = account(), guest = {}; b.down = "invalid_argument"; api = device(guest, b.claude); await tick(20); assert.equal(await api.kept(), "account");
+  const mine = await start(api); await finish(api, mine); await tick(20); assert.equal(await api.kept(), "browser"); assert.deepEqual(await api.ids(), [mine]);
+  const tried = b.writes; await api(`/runs/${mine}/say`, { person: 0, parent: null, text: "Hi" }); await tick(10); assert.equal(b.writes, tried); assert.equal((await api(`/runs/${mine}/delete`, {})).status, 200);
 
   // No account here, or no room left in the browser: it still works.
   const alone = { room: 60000 }; api = device(alone, undefined); await tick(); assert.equal(await api.kept(), "browser");

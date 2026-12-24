@@ -38,6 +38,8 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        if "feedback" not in {c["name"] for c in self._rows("PRAGMA table_info(nodes)")}:  # files made by an earlier version
+            self.db.execute("ALTER TABLE nodes ADD COLUMN feedback TEXT")
 
     def _rows(self, sql: str, *args) -> list[dict]:
         return [dict(r) for r in self.db.execute(sql, args)]

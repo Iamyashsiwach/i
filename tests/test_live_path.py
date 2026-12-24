@@ -111,6 +111,7 @@ async def test_feedback_on_your_own_practice(make):
     await engine.wait(run)
     mine, theirs = await engine.say(run, 0, None, "I'd like 5% more.")
     said = await engine.feedback(run, theirs["id"])
+    assert engine.view(run)["nodes"][-1]["feedback"] == said  # paid for, so kept
     assert said["worked"] and said["say"] and said["node"] == mine["id"]  # turn 7 doesn't exist, so your last line
     with pytest.raises(Refused):
         await engine.feedback(run, 1)  # not something you said

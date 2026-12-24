@@ -1,10 +1,11 @@
 import sqlite3
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from multiverse.server import create_app
+from multiverse.server import create_app, data_folder
 
 RAISE = dict(you="A designer", them="My manager", goal="A 20% raise", facts=["I led the redesign"],
              money={"unit": "%", "today": 0, "target": 20})
@@ -111,10 +112,35 @@ def test_other_sites_cannot_use_it(web):
     assert web.get("/api/runs", headers={"host": "evil.example"}).status_code == 400
     forged = web.post("/api/runs", content='{"you":"a","them":"b","goal":"c"}', headers={"content-type": "text/plain"})
     assert forged.status_code == 422
+    for site, status in (("cross-site", 403), ("same-site", 403), ("same-origin", 201), ("none", 201)):
+        assert web.post("/api/runs", json=RAISE, headers={"sec-fetch-site": site}).status_code == status, site
+
+
+def test_there_are_no_developer_pages(web):
+    assert [web.get(x).status_code for x in ("/docs", "/redoc", "/openapi.json")] == [404] * 3
+
+
+def test_numbers_too_big_for_the_database_are_refused(web):
+    run = web.post("/api/runs", json=RAISE).json()["id"]
+    done(web, run)
+    for path, body in (("say", {"person": 0, "parent": 2**64, "text": "Hi"}), ("hint", {"person": 0, "parent": 2**64}), ("feedback", {"node": 2**64})):
+        assert web.post(f"/api/runs/{run}/{path}", json=body).status_code == 422
+
+
+def test_data_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MULTIVERSE_DATA", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert data_folder() == tmp_path / "home" / ".conversation-multiverse"
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "multiverse.db").touch()
+    assert data_folder() == Path("data")  # rehearsals made before are still found
+    monkeypatch.setenv("MULTIVERSE_DATA", "elsewhere")
+    assert data_folder() == Path("elsewhere")
 
 
 def test_page_is_served_with_a_content_policy(web):
     page = web.get("/")
     assert page.status_code == 200 and "Conversation Multiverse" in page.text
     assert "default-src 'self'" in page.headers["content-security-policy"]
-    assert web.get("/static/app.js").status_code == 200
+    assert web.get("/static/app.js").headers["cache-control"] == "no-cache"

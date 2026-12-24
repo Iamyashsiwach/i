@@ -14,7 +14,8 @@
   <a class="brand" id="brand" href="#"><svg viewBox="0 0 24 16" aria-hidden="true"><path d="M8 8l6-6h8M8 8l6 6h8M2 8h6"/></svg>Conversation Multiverse</a>
   <a class="nav-back" href="#" id="new-link" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Rehearsals</a>
 </header>
-<p class="demo-note" id="demo-note" hidden><strong>Demo mode.</strong> These are canned lines, not AI. Set <code>ANTHROPIC_API_KEY</code> and restart for real rehearsals.</p>
+<aside class="demo-note" id="demo-note" hidden><strong>Demo mode.</strong> These are canned lines, not AI. Set <code>ANTHROPIC_API_KEY</code> and restart for real rehearsals.</aside>
+<p class="sr" id="news" role="status"></p>
 <p class="alert" id="alert" role="alert" hidden></p>
 <main id="setup" hidden>
   <section class="hero">
@@ -39,7 +40,7 @@
   <section id="past-box" hidden>
     <h2>Your rehearsals</h2>
     <ul class="group" id="past"></ul>
-    <p class="hint" id="kept"></p>
+    <p class="hint kept"></p>
   </section>
   <section>
     <h2>Set up your own</h2>
@@ -88,6 +89,17 @@
       </div>
     </form>
   </section>
+  <details>
+    <summary>About and privacy</summary>
+    <h3>This is practice, not advice</h3>
+    <p>The people here are made up, so the real person may react differently. Nothing here is legal, financial or medical advice.</p>
+    <h3>If you don't feel safe</h3>
+    <p>Practice can't tell you how safe a talk will be. If you are afraid of how someone might react, speak to a person you trust or a local support service first.</p>
+    <h3>Where your words go</h3>
+    <p>With real AI, what you type is sent to Anthropic to get answers. In demo mode, nothing leaves this computer.</p>
+    <p class="kept"></p>
+    <button type="button" class="link" id="delete-all">Delete all my rehearsals</button>
+  </details>
 </main>
 <main id="run" hidden>
   <div class="run-head">
@@ -102,7 +114,6 @@
       <button type="button" class="button quiet" id="more-money" hidden>Raise the limit by $1</button>
     </div>
   </div>
-  <p class="sr" id="news" role="status"></p>
   <div class="tabs" role="tablist" aria-label="Results">
     <span id="thumb" aria-hidden="true"></span>
     <button role="tab" id="tab-tree" aria-controls="panel-tree">Conversations</button>

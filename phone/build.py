@@ -42,6 +42,10 @@ def build(ears: bool = False) -> str:
     swap("<strong>Demo mode.</strong> These are canned lines, not AI. Set <code>ANTHROPIC_API_KEY</code> and restart for real rehearsals.",
          "<strong>Demo.</strong> These talks are pre-written, not AI, so don't rely on them. "
          '<span id="ai-note" hidden>When you practice, Claude plays the other person, using your Claude plan.</span>')
+    swap("With real AI, what you type is sent to Anthropic to get answers. In demo mode, nothing leaves this computer.",
+         "When Claude plays, what you type or say goes to Claude as text. So does anything read aloud in Claude's voice. "
+         "In a hands-free talk, your voice is turned into text on this device, and the sound stays here. If you see a Speak button, "
+         "that one uses Claude's own speech recognition. Nothing is sent anywhere else.")
     swap("</body>", f"{scripts}{KEEP_FORM}</body>")
     return page
 

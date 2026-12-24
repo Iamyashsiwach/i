@@ -597,16 +597,18 @@
     const [db, user] = await Promise.all([use("db"), use("user")]), me = await user?.id?.();
     if (!me || !db?.collection) return without();
     const mine = db.collection(`data/users/${me}`);
-    await new Promise((done) => mine.onSnapshot((there) => {
+    await new Promise((done) => { hangOn = mine.onSnapshot((there) => {
       const first = !account && !there.metadata.fromCache;
       if (first) [account, asked] = [mine, true];
       if (merge(there, first) || first) show();
       done();
-    }, (e) => { without(e?.code); done(); }));
+    }, (e) => { without(e?.code); done(); }); });
   })().catch(without);
   const show = () => globalThis.dispatchEvent?.(new Event("rehearsals"));  // app.js draws them again
+  let hangOn;  // stops listening to the account
   function without(why) {
     if (why) console.warn("Account:", why);
+    hangOn?.();
     [account, asked] = [null, true];
     show();
   }
@@ -634,15 +636,21 @@
   async function store(run) {
     if (!account || gone.has(run.id) || (run.status === "running" && !run.ai)) return;  // a demo that is still playing changes too fast, and costs nothing
     if (writing.has(run.id)) return void writing.set(run.id, true);
+    let text;
     try {
       do {
         writing.set(run.id, false);
-        const { kept, ...body } = JSON.parse(JSON.stringify(run));
+        const { kept, ...body } = JSON.parse(text = JSON.stringify(run));
         await account.doc(run.id).set(body);
         run.kept = true;
       } while (writing.get(run.id) && account);
       save();
-    } catch (e) { console.warn("Account:", e?.code); /* it is still in this browser, and goes along the next time it changes or the page opens */ }
+    } catch (e) {
+      console.warn("Account:", e?.code);
+      // Someone the page was shared with may be allowed to look but not to save. Then don't tell them that it is kept.
+      if (e?.code === "invalid_argument" && text.length < 200000) without(e.code);  // the other reason would be its size
+      /* it is still in this browser, and goes along the next time it changes or the page opens */
+    }
     writing.delete(run.id);
     if (gone.has(run.id)) account?.doc(run.id).delete().catch(() => {});
   }

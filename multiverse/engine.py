@@ -5,6 +5,7 @@ and each step first looks at what is already there, so doing a step twice after 
 """
 
 import asyncio
+import json
 import logging
 from functools import partial
 from typing import TypedDict
@@ -393,7 +394,9 @@ class Engine:
         f = await agents.feedback(budget, s, talk)
         mine = [n for n in talk if n["speaker"] == "you"]
         redo = talk[f.turn] if 0 <= f.turn < len(talk) and talk[f.turn]["speaker"] == "you" else mine[-1]
-        return {"worked": f.worked, "change": f.change, "say": f.say, "node": redo["id"]}
+        said = {"worked": f.worked, "change": f.change, "say": f.say, "node": redo["id"]}
+        self.store.update(node, feedback=json.dumps(said))  # it cost something, so keep it
+        return said
 
     async def exam(self, run: str, n: int) -> list[tuple[float, float]]:
         """Score the coach without and with the playbook, on people it never rehearsed with."""
@@ -462,7 +465,7 @@ class Engine:
         row = self.store.run(run)
         if row is None:
             return None
-        nodes = [n for n in self.store.nodes(run) if n["round"] >= HUMAN]
+        nodes = [{**n, "feedback": n["feedback"] and json.loads(n["feedback"])} for n in self.store.nodes(run) if n["round"] >= HUMAN]
         over = row["status"] != "running"
         people = [{"idx": p["idx"], "name": p["secret"]["name"]} | ({"secret": p["secret"], "lim": p["lim"]} if over else {})
                   for p in self.store.people(run)[:PEOPLE]]

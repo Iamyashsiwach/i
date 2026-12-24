@@ -1,0 +1,19 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+      - run: pipx install uv
+      - run: uv run --locked --python ${{ matrix.python }} pytest -q
+      - run: uvx ruff check --select E9,F,B .
+      - name: Known vulnerabilities
+        run: uv export --locked --no-hashes --no-emit-project -q > needs.txt && uvx pip-audit -r needs.txt --no-deps --disable-pip
