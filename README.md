@@ -4,7 +4,8 @@ Practice a hard conversation before you have it for real.
 
 You describe the situation, such as asking for a raise. AI plays the other person, another AI plays you,
 and they have that talk up to 36 times with different approaches. You see which ones worked, which ones
-backfired, and you can step in at any point and try your own words. At the end you get a one-page playbook.
+backfired, and you can step in at any point and try your own words, then ask how you did. At the end you get a
+one-page playbook.
 
 ![The conversation tree, with one talk opened on the right](docs/screenshot.png)
 
@@ -40,10 +41,11 @@ filter makes Claude retry a message on another model, which can add a few cents 
 **Privacy.** Rehearsals are saved only on your computer, but in AI mode what you type is sent to Anthropic to
 get answers. The default model requires Anthropic to keep requests for 30 days. Leave out names you wouldn't share.
 
-**On a phone.** `uv run python phone/build.py demo.html` packs the demo into one file that runs in any recent phone
-browser with nothing installed. The automatic talks and playbook are the pre-written demo. If you publish the file as a
-Claude artifact that declares the `sample` capability, Claude plays the other person in your own practice chats,
-with no API key. Those use the Claude plan of whoever has the page open.
+**On a phone.** `uv run python phone/build.py demo.html` packs the app into one file that runs in any recent phone
+browser with nothing installed. On its own it is the pre-written demo. If you publish the file as a Claude artifact
+that declares the `sample` capability, Claude plays the talks, writes the playbook and gives feedback, with no API key.
+That uses the Claude plan of whoever has the page open. To keep it to about 11 messages for 12 talks (27 for 36), many
+talks share one message and each talk is shorter than in the full app. This mode has only been tested with stand-in answers.
 
 ## How it works
 
@@ -63,7 +65,8 @@ cast ─▶ open ─▶ play every talk ─▶ review ─▶ write playbook ─�
    and threats, and sends it back once. Anything still doubtful is shown with a warning.
 
 [LangGraph](https://langchain-ai.github.io/langgraph/) runs these steps in parallel and saves progress, so a
-rehearsal cut off by a crash carries on after a restart. Every message is a row in SQLite that points to the
+rehearsal cut off by a crash carries on after a restart. One you stopped, or that ran into a problem, has a Continue
+button. Every message is a row in SQLite that points to the
 one before it, which is why any point can be split.
 
 **Scoring.** For money talks: `(deal - today) / (hidden limit - today)`. 100% is the best that person could

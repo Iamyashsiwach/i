@@ -113,6 +113,10 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .speech.here .said { background: light-dark(#e3effd, #17304f); box-shadow: 0 0 0 5px light-dark(#e3effd, #17304f); border-radius: 1px; }
 .speech .link { font-size: .8125rem; }
 .lesson { font-size: .875rem; color: var(--soft); margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.feedback { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.feedback h3 { font-size: .9375rem; margin: 0 0 2px; }
+.feedback p { margin-bottom: 14px; }
+.end { margin-top: 48px; font-size: .875rem; }
 .back { display: none; margin-top: 16px; }
 #composer { gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--rule); }
 #composer div { display: flex; gap: 8px; }
@@ -158,6 +162,8 @@ dd { margin: 0; }
   .lines .dot { width: 7px; height: 7px; }
   .lines .dot.them { border-width: 2px; }
   .row { grid-template-columns: max-content minmax(0, 1fr); padding: 0 0 0 12px; }
+  .past span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .past select { width: 150px; }
+  .speech { scroll-margin-top: 64px; }
 }
 @media (prefers-reduced-motion: reduce) { .lines .dot.live { animation: none; } }

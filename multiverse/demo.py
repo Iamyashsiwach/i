@@ -80,9 +80,11 @@ class DemoAgents:
             return Move(tactic="Not yet", say="I hear you, but I'm not there yet.", offer=None, action="talk")
         can_do = _step(s, person["lim"], min(1, warmth))
         asked = yours[-1]["offer"]
-        if asked is None and (typed := re.findall(r"\d+(?:\.\d+)?", yours[-1]["say"].replace(",", ""))):
-            asked = float(typed[-1])
         up = 1 if s.money.target > s.money.today else -1
+        if asked is None:
+            typed = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", yours[-1]["say"].replace(",", ""))]
+            # A number on the wrong side of today, such as a year, isn't what they are asking for.
+            asked = next((x for x in reversed(typed) if (x - s.money.today) * up > 0), None)
         if asked is not None and (can_do - asked) * up >= 0:
             return Move(tactic="Agrees", say=f"{s.money.show(asked)}? Yes, I can do that.",
                         offer=asked, action="accept")

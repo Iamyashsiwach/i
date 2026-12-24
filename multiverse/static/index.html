@@ -12,7 +12,7 @@
 <header class="top">
   <a class="brand" href="#">Conversation Multiverse</a>
   <nav>
-    <label class="past" hidden>Past rehearsals <select id="past"></select></label>
+    <label class="past" hidden><span>Past rehearsals</span> <select id="past"></select></label>
     <a class="button quiet" href="#" id="new-link">New rehearsal</a>
   </nav>
 </header>
@@ -42,6 +42,10 @@
         <label>Your target<input name="target" type="number" step="any" placeholder="20"></label>
       </div>
     </fieldset>
+    <label id="who-field" hidden>Who plays the talks?<select name="who">
+      <option value="claude">Claude (real AI)</option>
+      <option value="demo">Demo (pre-written lines, instant)</option>
+    </select></label>
     <div class="two">
       <label>How much to rehearse<select name="rounds">
         <option value="0">Quick: 12 conversations</option>
@@ -50,6 +54,7 @@
       </select></label>
       <label id="budget-field">Stop spending at (US$)<input name="budget" type="number" min="0.5" max="50" step="0.5" value="5"></label>
     </div>
+    <p class="hint" id="usage" hidden></p>
     <button class="button" id="start">Start rehearsing</button>
   </form>
 </main>
@@ -61,6 +66,7 @@
     <p class="sr" id="news" role="status"></p>
     <div class="run-actions">
       <button type="button" class="button" id="read-book" hidden>Read your playbook</button>
+      <button type="button" class="button" id="continue" hidden>Continue</button>
       <button type="button" class="button quiet" id="stop">Stop</button>
       <button type="button" class="button quiet" id="more-money" hidden>Raise the limit by $1</button>
     </div>
@@ -79,6 +85,7 @@
     </div>
   </section>
   <section id="panel-book" role="tabpanel" aria-labelledby="tab-book" hidden></section>
+  <p class="end"><button type="button" class="link" id="delete">Delete this rehearsal</button></p>
 </main>
 <div id="tip" hidden></div>
 </body>

@@ -1,3 +1,4 @@
+import sqlite3
 import time
 
 import pytest
@@ -50,7 +51,33 @@ def test_whole_journey(web):
 def test_stop(web):
     run = web.post("/api/runs", json=RAISE).json()["id"]
     assert web.post(f"/api/runs/{run}/stop").status_code == 204
-    assert web.get(f"/api/runs/{run}").json()["status"] == "stopped"
+    view = web.get(f"/api/runs/{run}").json()
+    assert view["status"] == "stopped" and view["can_continue"]
+    assert web.post(f"/api/runs/{run}/continue").status_code == 204
+    view = done(web, run)
+    assert view["status"] == "done" and view["talks"]["finished"] == 36 and not view["can_continue"]
+    assert web.post(f"/api/runs/{run}/continue").status_code == 409
+
+
+def test_delete_removes_everything(web, tmp_path):
+    keep, gone = (web.post("/api/runs", json=RAISE).json()["id"] for _ in range(2))
+    assert web.post(f"/api/runs/{gone}/delete").status_code == 204  # while it is still running
+    assert web.get(f"/api/runs/{gone}").status_code == 404
+    assert done(web, keep)["talks"]["finished"] == 36
+    assert [r["id"] for r in web.get("/api/runs").json()] == [keep]
+    for name, tables in (("multiverse.db", {"nodes": "run", "people": "run"}), ("steps.db", {"checkpoints": "thread_id", "writes": "thread_id"})):
+        db = sqlite3.connect(tmp_path / name)
+        for table, column in tables.items():
+            assert db.execute(f"SELECT count(*) FROM {table} WHERE {column}=?", (gone,)).fetchone() == (0,), table
+        db.close()
+
+
+def test_feedback_is_not_faked_in_demo_mode(web):
+    run = web.post("/api/runs", json=RAISE).json()["id"]
+    view = done(web, run)
+    assert not view["can_ask"]
+    _, theirs = web.post(f"/api/runs/{run}/say", json={"person": 0, "parent": None, "text": "Hi"}).json()
+    assert web.post(f"/api/runs/{run}/feedback", json={"node": theirs["id"]}).status_code == 409
 
 
 @pytest.mark.parametrize("change", [
@@ -67,10 +94,10 @@ def test_infinite_numbers_are_refused(web):
     assert web.post("/api/runs", content=body, headers={"content-type": "application/json"}).status_code == 422
 
 
-@pytest.mark.parametrize("call", ["get:", "post:/stop", "post:/raise-limit", "post:/say"])
+@pytest.mark.parametrize("call", ["get:", "post:/stop", "post:/raise-limit", "post:/say", "post:/feedback", "post:/continue", "post:/delete"])
 def test_unknown_run_is_404(web, call):
     method, path = call.split(":")
-    body = {"json": {"person": 0, "parent": None, "text": "hi"}} if path == "/say" else {}
+    body = {"/say": {"json": {"person": 0, "parent": None, "text": "hi"}}, "/feedback": {"json": {"node": 1}}}.get(path, {})
     assert getattr(web, method)(f"/api/runs/nope{path}", **body).status_code == 404
 
 

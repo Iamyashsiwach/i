@@ -10,12 +10,12 @@ import pytest
 
 PHONE = Path(__file__).parent.parent / "phone"
 CHECK = r"""
-const fs = require("fs"), vm = require("vm"), assert = require("assert"), code = fs.readFileSync(process.argv[1], "utf8");
+const fs = require("fs"), vm = require("vm"), assert = require("assert"), files = process.argv.slice(1).map((f) => fs.readFileSync(f, "utf8"));
 const saved = {};
 const open = (pace = 1, claude) => {
-  const c = vm.createContext({ PACE: pace, claude, setTimeout, console, structuredClone, Response, fetch: () => assert.fail("went online"),
+  const c = vm.createContext({ PACE: pace, claude, setTimeout, console, structuredClone, Response, AbortController, fetch: () => assert.fail("went online"),
     amount: (x, unit) => x + unit, localStorage: { getItem: (k) => saved[k] ?? null, setItem: (k, v) => { saved[k] = v; } } });
-  vm.runInContext(code, c);
+  for (const f of files) vm.runInContext(f, c);
   return async (path, body) => {
     const r = await c.fetch("/api" + path, body && { body: JSON.stringify(body) });
     return { status: r.status, data: await r.json() };
@@ -81,10 +81,10 @@ const over = (v) => v.status !== "running";
   const before = (await api("/runs/" + ai)).data.nodes.length;
   answers.push({ say: "Ok, 1.", offer: 1, action: "talk" }, { say: "Ok, 1.", offer: 1, action: "talk" });
   assert.equal((await talkTo("Hi")).status, 409);
-  for (const [bad, said] of [[{ code: "rate_limited" }, /usage limit/], [{ code: "upstream_error" }, /Send it again/], [{ say: 5 }, /Send it again/]]) {
-    answers.push(bad);
+  for (const [bad, said] of [[[{ code: "rate_limited" }], /usage limit/], [[{ code: "upstream_error" }], /send it again/], [[{ say: 5 }, "?"], /Send that again/]]) {
+    answers.push(...bad);
     const r = await talkTo("Hi");
-    assert(r.status === 502 && said.test(r.data.detail));
+    assert(r.status >= 400 && said.test(r.data.detail), r.data.detail);
   }
   assert.equal((await api("/runs/" + ai)).data.nodes.length, before, "a failed send left something behind");
 
@@ -96,7 +96,7 @@ const over = (v) => v.status !== "running";
 
   // Saying no to Claude goes back to pre-written replies, and doesn't ask again.
   answers.push({ code: "not_granted" });
-  assert.match((await talkTo("Hi")).data.detail, /pre-written/);
+  assert.match((await talkTo("Hi")).data.detail, /isn't allowed to use Claude/);
   const count = asked.length;
   [, them] = (await talkTo("Hi")).data;
   assert(them.say && !them.ai && asked.length === count);
@@ -105,9 +105,118 @@ const over = (v) => v.status !== "running";
 """
 
 
+AI_CHECK = CHECK.split("(async () => {")[0] + r"""
+// A stand-in for Claude that reads each prompt the way Claude would have to, and can misbehave on cue.
+const claude = (trouble = {}) => {
+  const asked = [];
+  const json = async (prompt, { signal } = {}) => {
+    const kind = Object.entries({ cast: "design practice partners", openings: "Write exactly 4 ways", coach: "speaking for the rehearser", people: "You are playing the other person",
+      review: "find the moment", judge: "how well practice", playbook: "one-page playbook", check: "You check lines", feedback: "just practiced" }).find(([, text]) => prompt.includes(text))[0];
+    asked.push({ kind, prompt });
+    await new Promise((r) => setTimeout(r, 1));
+    if (signal?.aborted) throw { code: "cancelled" };
+    if (trouble[asked.length]) throw trouble[asked.length];
+    const said = answer(kind, prompt);
+    return trouble[kind] ? trouble[kind](said) : said;
+  };
+  const answer = (kind, prompt) => {
+    const talks = [...prompt.matchAll(/^CONVERSATION (\d+)(?: \(you are PERSON (\d+)\))?\n([\s\S]*?)(?=\n\nCONVERSATION|\n\n(?:Reply|Say your))/gm)].map(([, id, person, text]) => ({ id: Number(id), person, text }));
+    const limits = Object.fromEntries([...prompt.matchAll(/^PERSON (\d+)[\s\S]*?hard limit is \$?([\d.]+)/gm)].map(([, i, x]) => [i, Number(x)]));
+    if (kind === "cast") return [0, 1, 2].map((i) => ({ name: "Type " + i, mood: "SECRET-mood", pressure: "SECRET-pressure", moved_by: "SECRET-moved", put_off_by: "SECRET-off", knows: "SECRET-knows" }));
+    if (kind === "openings") return [0, 1, 2, 3].map((i) => ({ tactic: "Open " + i, say: `Opening ${i}`, offer: null }));
+    if (kind === "people") return { replies: talks.map((t) => ({ id: t.id, tactic: "Counter", say: "I could do this.", offer: limits[t.person] ?? null, action: t.id % 5 ? "talk" : "leave" })) };
+    if (kind === "coach") return talks.map((t) => ({ id: String(t.id), tactic: "Push", say: "Any more?", offer: "17%", action: /only this line/.test(t.text) ? "accept" : "talk" }));
+    if (kind === "review") return talks.map((t) => ({ id: t.id, turn: 0, lesson: "Too soon.", alternatives: [1, 2, 3].map((i) => ({ tactic: "Again " + i, say: "Other line " + i, offer: null })) }));
+    if (kind === "judge") return talks.map((t) => ({ id: t.id, score: 60, why: "A real step." }));
+    if (kind === "playbook") return { opening: { say: "Opening 1", when: "Best" }, use: [{ say: "Use me", when: "Early" }, { say: "" }], avoid: [{ line: "Bad", what_happened: "Left" }], if_no: [{ they_say: "No", you_say: "Why?" }] };
+    if (kind === "check") return [{ number: 1, reason: "Not in your facts." }, { number: 99, reason: "?" }];
+    return { worked: "Clear ask.", change: "No reason given.", turn: 0, say: "Try this." };
+  };
+  return { asked, use: async () => ({ json }) };
+};
+const plan = { ...base, ai: true, rounds: 0, goal: "GOAL-TEXT", facts: ["FACT-TEXT"], money: { unit: "%", today: 0, target: 23 } };
+const start = async (api, body = plan) => (await api("/runs", body)).data.id;
+(async () => {
+  // A whole rehearsal, in few messages, with everybody's secrets kept.
+  let c = claude(), api = open(1, c), id = await start(api), v = await until(api, id, over);
+  assert.equal(v.status, "done", v.error); assert.equal(v.demo, false); assert.equal(v.talks.finished, 12); assert.equal(v.talks.expected, 12);
+  assert(c.asked.length <= v.about, `${c.asked.length} messages, promised about ${v.about}`); assert.equal(v.calls, c.asked.length);
+  assert(v.nodes.every((n) => n.ai) && v.people[0].name === "Type 0" && v.checked);
+  assert.equal(v.playbook.use.length, 1); assert.equal(v.playbook.use[0].warning, "Not in your facts.");
+  for (const n of v.nodes.filter((n) => n.status === "agreed")) assert.equal(n.value, v.people[n.person].lim);
+  for (const { kind, prompt } of c.asked) {
+    if (kind === "people") assert(!/GOAL-TEXT|FACT-TEXT|23/.test(prompt.replace(/CONVERSATION \d+/g, "")), "the other person was told the plan");
+    else assert(!prompt.includes("SECRET") && !prompt.includes("hard limit"), kind + " was told a secret");
+  }
+
+  // Second tries, and talks without a number, which need a judge.
+  c = claude(); api = open(1, c); id = await start(api, { ...plan, money: null, rounds: 2 }); v = await until(api, id, over);
+  assert.equal(v.status, "done", v.error); assert.equal(v.talks.finished, 36); assert.equal(v.splits.count, 24);
+  assert(v.nodes.filter((n) => n.status !== "open").every((n) => n.score === 0.6)); assert(c.asked.length <= v.about, `${c.asked.length} of ${v.about}`);
+
+  // Going past a hidden limit, skipping a talk: asked once more, then those talks don't count.
+  c = claude({ people: ({ replies }) => replies.filter((x) => x.id !== 2).map((x) => (x.id === 1 ? { ...x, offer: 999, action: "accept" } : x)) });
+  api = open(1, c); id = await start(api); v = await until(api, id, over);
+  assert(v.nodes[0].status === "void" && v.nodes[1].status === "void"); assert.equal(v.talks.finished, 12); assert.equal(v.status, "done", v.error); assert(v.nodes.every((n) => n.value !== 999));
+
+  // If nothing could be finished, Continue plays those talks again.
+  let odd = true;
+  c = claude({ people: (said) => (odd ? said.replies.map((x) => ({ ...x, offer: 999 })) : said) }); api = open(1, c); id = await start(api); v = await until(api, id, over);
+  assert(v.status === "failed" && /No conversation/.test(v.error)); odd = false;
+  await api(`/runs/${id}/continue`, {}); v = await until(api, id, over); assert.equal(v.status, "done", v.error); assert.equal(v.talks.finished, 12);
+
+  // A judge who skips one, or answers with two numbers, leaves that talk without a score. It isn't guessed.
+  c = claude({ judge: (all) => all.slice(1).map((x, i) => (i ? x : { ...x, score: "85/100" })) }); api = open(1, c); id = await start(api, { ...plan, money: null }); v = await until(api, id, over);
+  assert.equal(v.status, "done", v.error); assert.equal(v.nodes.filter((n) => n.status !== "open" && n.score === null).length, 2);
+
+  // The app around the page can cancel a request by itself. That is a pause with a reason, not a hang.
+  c = claude({ 4: { code: "cancelled" } }); api = open(1, c); id = await start(api); v = await until(api, id, over); assert(v.status === "failed" && /tap Continue/.test(v.error));
+
+  // One rehearsal with Claude at a time.
+  c = claude(); api = open(1, c); id = await start(api); assert.equal((await api("/runs", plan)).status, 409); assert.equal((await api("/runs", { ...plan, ai: false })).status, 200);
+  await until(api, id, over);
+
+  // A usage limit halfway: it stops with a reason, and Continue neither loses nor repeats anything.
+  c = claude({ 5: { code: "rate_limited" } }); api = open(1, c); id = await start(api); v = await until(api, id, over);
+  assert(v.status === "failed" && /usage limit.*tap Continue/.test(v.error) && v.can_continue); assert.equal(c.asked.length, 5); assert.equal(v.calls, 4);
+  const kept = v.nodes.map((n) => n.say);
+  await api(`/runs/${id}/continue`, {}); v = await until(api, id, over);
+  assert.equal(v.status, "done", v.error); assert.equal(v.talks.finished, 12); assert.deepEqual(v.nodes.slice(0, kept.length).map((n) => n.say), kept);
+  assert.equal(c.asked.filter((x) => x.kind === "cast").length, 1);
+
+  // Stop, then Continue at once.
+  c = claude(); api = open(1, c); id = await start(api); await until(api, id, (v) => v.nodes.length > 20);
+  await api(`/runs/${id}/stop`, {}); assert.equal((await api("/runs/" + id)).data.status, "stopped");
+  await api(`/runs/${id}/continue`, {}); v = await until(api, id, over); assert.equal(v.talks.finished, 12); assert.equal(v.status, "done", v.error);
+  const parents = v.nodes.filter((n) => n.parent !== null).map((n) => n.parent); assert.equal(new Set(parents).size, parents.length, "a talk was played twice");
+
+  // Page closed halfway: nothing is asked again until the person taps Continue.
+  c = claude(); api = open(1, c); id = await start(api); await until(api, id, (v) => v.nodes.length > 20);
+  const frozen = saved["conversation-multiverse"]; await api(`/runs/${id}/stop`, {}); saved["conversation-multiverse"] = frozen;
+  c = claude(); api = open(1, c); await new Promise((r) => setTimeout(r, 30));
+  v = (await api("/runs/" + id)).data; assert(/Paused/.test(v.error) && v.can_continue); assert.equal(c.asked.length, 0);
+  await api(`/runs/${id}/continue`, {}); v = await until(api, id, over); assert.equal(v.status, "done", v.error);
+
+  // Unusable answers end with a reason, not a hang.
+  for (const kind of ["cast", "openings", "playbook"]) { api = open(1, claude({ [kind]: () => ({ nonsense: 1 }) })); id = await start(api); v = await until(api, id, over); assert(v.status === "failed" && /couldn't be used/.test(v.error), kind); }
+  for (const kind of ["people", "coach"]) { api = open(1, claude({ [kind]: () => ["?"] })); id = await start(api); v = await until(api, id, over); assert(/couldn't be used/.test(v.error) && v.nodes.every((n) => n.status !== "void")); }
+  api = open(1, claude({ check: () => { throw { code: "rate_limited" }; } })); id = await start(api); v = await until(api, id, over); assert(v.status === "done" && v.checked === false && v.playbook);
+
+  // Feedback on your own talk, and deleting.
+  c = claude(); api = open(1, c); id = await start(api); await until(api, id, over);
+  const [mine, theirs] = (await api(`/runs/${id}/say`, { person: 0, parent: null, text: "More please" })).data;
+  const said = (await api(`/runs/${id}/feedback`, { node: theirs.id })).data; assert(said.worked && said.node === mine.id);
+  assert.equal((await api(`/runs/${id}/feedback`, { node: 1 })).status, 409);
+  await api(`/runs/${id}/delete`, {}); assert.equal((await api("/runs/" + id)).status, 404); assert(!saved["conversation-multiverse"].includes(id));
+  console.log("ok");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
-def test_the_page_can_run_a_whole_rehearsal_by_itself():
-    done = subprocess.run(["node", "-e", CHECK, str(PHONE / "local.js")], capture_output=True, text=True, timeout=60)
+@pytest.mark.parametrize("check", [CHECK, AI_CHECK], ids=["demo", "claude"])
+def test_the_page_can_run_a_whole_rehearsal_by_itself(check):
+    done = subprocess.run(["node", "-e", check, str(PHONE / "prompts.js"), str(PHONE / "local.js")], capture_output=True, text=True, timeout=60)
     assert done.stdout.strip() == "ok", done.stderr
 
 

@@ -69,8 +69,13 @@ class Store:
     def running(self) -> list[str]:
         return [r["id"] for r in self._rows("SELECT id FROM runs WHERE status='running'")]
 
-    def finish_run(self, run: str, status: str, error: str | None = None):
+    def set_status(self, run: str, status: str, error: str | None = None):
         self.db.execute("UPDATE runs SET status=?, error=? WHERE id=?", (status, error, run))
+
+    def delete_run(self, run: str):
+        with self.transaction():
+            for table, column in (("nodes", "run"), ("people", "run"), ("runs", "id")):
+                self.db.execute(f"DELETE FROM {table} WHERE {column}=?", (run,))
 
     def save_playbook(self, run: str, playbook: Playbook, checked: bool):
         self.db.execute(
@@ -129,6 +134,11 @@ class Store:
             run,
         )
         return [r["id"] for r in rows]
+
+    def reopen(self, run: str):
+        """Give rehearsal talks that were cut short another go."""
+        self.db.execute("""UPDATE nodes SET status='open', note=NULL
+                           WHERE run=? AND round >= 0 AND status IN ('stopped', 'error', 'void')""", (run,))
 
     def transaction(self):
         self.db.execute("BEGIN IMMEDIATE")

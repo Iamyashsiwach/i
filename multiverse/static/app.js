@@ -31,7 +31,11 @@ async function api(path, body) {
   return data;
 }
 
-const state = { config: null, run: null, selected: null, reply: null, timer: 0, watched: false };
+const state = { config: null, run: null, seen: "", selected: null, reply: null, timer: 0, watched: false };
+const feedback = new Map();  // "How did I do?" boxes, by run and last message, kept so a redraw can't lose an answer
+let held = false;  // a finger or button is down
+addEventListener("pointerdown", () => { held = true; }, true);
+for (const up of ["pointerup", "pointercancel"]) addEventListener(up, () => { held = false; }, true);
 
 function complain(error) {
   $("alert").textContent = error ? error.message : "";
@@ -68,12 +72,23 @@ function showMoney() {
 }
 
 $("form").hasMoney.addEventListener("change", showMoney);
+$("form").addEventListener("change", showUsage);
+
+/** Only on the phone page, where a rehearsal can use the person's own Claude plan. */
+const withClaude = () => Boolean(state.config?.claude) && $("form").who.value === "claude";
+function showUsage() {
+  const f = $("form"), about = withClaude() && state.config.messages[f.hasMoney.checked ? "number" : "none"][f.rounds.value];
+  $("usage").hidden = !about;
+  if (about) $("usage").textContent = `Takes about ${about} messages from your Claude plan and several minutes. Keep the page open. What you type here is sent to Claude, so leave out names you wouldn't share.`;
+}
+$("form").who.addEventListener("change", () => { if (withClaude()) $("form").rounds.value = "0"; });
 for (const button of document.querySelectorAll("[data-example]")) {
   button.addEventListener("click", () => {
     const form = $("form"), example = EXAMPLES[button.dataset.example];
     for (const name of ["you", "them", "goal", "facts", "unit", "today", "target"]) form[name].value = example[name] ?? "";
     form.hasMoney.checked = "unit" in example;
     showMoney();
+    showUsage();
     $("start").focus();
   });
 }
@@ -86,7 +101,7 @@ $("form").addEventListener("submit", (event) => {
       you: f.you.value, them: f.them.value, goal: f.goal.value,
       facts: f.facts.value.split("\n").map((x) => x.trim()).filter(Boolean),
       money: f.hasMoney.checked ? { unit: f.unit.value, today: Number(f.today.value), target: Number(f.target.value) } : null,
-      rounds: Number(f.rounds.value), budget: Number(f.budget.value),
+      rounds: Number(f.rounds.value), budget: Number(f.budget.value), ai: withClaude(),
     });
     location.hash = id;
   });
@@ -98,7 +113,9 @@ async function route() {
   clearTimeout(state.timer);
   complain(null);
   const id = location.hash.slice(1);
-  Object.assign(state, { run: null, selected: null, reply: null, watched: false });
+  Object.assign(state, { run: null, seen: "", selected: null, reply: null, watched: false });
+  $("delete").textContent = DELETE;
+  showNote();
   $("setup").hidden = Boolean(id);
   $("run").hidden = true;
   $("new-link").hidden = !id;
@@ -123,24 +140,39 @@ async function poll(id) {
     const run = await api("/runs/" + id);
     if (location.hash.slice(1) !== id) return;
     const first = !state.run, wasRunning = state.run?.status === "running";
-    state.run = run;
-    if (run.status === "running") state.watched = true;
-    if (first) showTab(run.playbook && !state.watched ? "book" : "tree");
-    render();
-    if (wasRunning && run.status !== "running") $("news").textContent = $("progress").textContent;
+    if (first || !held) {  // redrawing under a finger would lose the tap
+      if (run.status === "running") state.watched = true;
+      show(run);
+      if (first) showTab(run.playbook && !state.watched ? "book" : "tree");
+      if (wasRunning && run.status !== "running") $("news").textContent = $("progress").textContent;
+    }
     if (state.lost) complain(null);  // clears only its own message, not one from a button
     state.lost = false;
   } catch (e) {
     state.lost = true;
     complain(e);
-    if (e.status === 404) { $("setup").hidden = false; return; }
+    if (e.status === 404) {
+      state.run = null;
+      $("run").hidden = true;
+      $("setup").hidden = false;
+      return;
+    }
   }
   if (location.hash.slice(1) === id && (!state.run || state.run.status === "running")) state.timer = setTimeout(poll, 1000, id);
 }
 
 async function reload() {
   const id = state.run.id, run = await api("/runs/" + id);
-  if (state.run?.id === id) { state.run = run; render(); }
+  if (state.run?.id === id) show(run);
+}
+
+/** Redraw only when something changed. */
+function show(run) {
+  const seen = JSON.stringify(run);
+  state.run = run;
+  if (seen === state.seen) return;
+  state.seen = seen;
+  render();
 }
 
 function showTab(name) {
@@ -162,6 +194,22 @@ for (const x of ["tree", "book"]) {
 }
 $("read-book").addEventListener("click", () => { showTab("book"); $("tab-book").focus(); });
 $("stop").addEventListener("click", () => act($("stop"), async () => { await api(`/runs/${state.run.id}/stop`, {}); await reload(); }));
+$("continue").addEventListener("click", () => act($("continue"), async () => {
+  const id = state.run.id;
+  await api(`/runs/${id}/continue`, {});
+  clearTimeout(state.timer);
+  await poll(id);
+}));
+
+const DELETE = "Delete this rehearsal";
+$("delete").addEventListener("click", () => {
+  if ($("delete").textContent === DELETE) {
+    $("news").textContent = $("delete").textContent = "Tap again to delete it for good";
+    setTimeout(() => { $("delete").textContent = DELETE; }, 5000);
+    return;
+  }
+  act($("delete"), async () => { await api(`/runs/${state.run.id}/delete`, {}); location.hash = ""; });
+});
 $("more-money").addEventListener("click", () => act($("more-money"), async () => { await api(`/runs/${state.run.id}/raise-limit`, {}); await reload(); }));
 
 // --- the tree --------------------------------------------------------------------------------
@@ -293,11 +341,12 @@ function tip(event, node) {
 
 // --- one conversation, and stepping into it ----------------------------------------------------
 
-function stepIn(person, parent) {
+function stepIn(person, parent, text = "") {
   state.reply = { person, parent };
   if (parent === null) state.selected = null;
   renderTree();
   renderScript();
+  $("composer").text.value = text;
   $("composer").text.focus();
 }
 
@@ -318,17 +367,41 @@ function renderScript() {
   for (const n of talk) {
     const you = n.speaker === "you";
     parts.push(h("div", { className: `speech ${n.speaker}${!reply && n.id === state.selected && n !== end ? " here" : ""}` },
-      h("p", { className: "who" }, you ? "You" : "Them", h("span", { textContent: n.round !== HUMAN ? n.tactic : you ? "" : n.ai ? "Claude" : run.demo ? "Pre-written" : "" })),
+      h("p", { className: "who" }, you ? "You" : "Them", h("span", { textContent: n.round !== HUMAN ? n.tactic : you ? "" : n.ai ? "Claude" : run.demo || n.ai === false ? "Pre-written" : "" })),
       h("p", { className: "said", textContent: n.say }),
-      n.before !== null && n.note && h("p", { className: "why", textContent: "Why it split here: " + n.note }),
+      n.before !== null && n.note && n.status === "open" && h("p", { className: "why", textContent: "Why it split here: " + n.note }),
       you && !reply && h("button", { type: "button", className: "link", textContent: "Say something else here", onclick: () => stepIn(n.person, n.parent) })));
   }
   if (reply) parts.push(composer(reply, talk));
+  if (run.can_ask && end?.round === HUMAN && end.speaker === "them") parts.push(howDidIDo(end));
   if (person.secret) parts.push(secrets(person));
   parts.push(h("button", { type: "button", className: "link back", textContent: "Back to all conversations", onclick: () => {
     (document.querySelector(".row[aria-pressed=true]") ?? $("tree")).scrollIntoView({ block: "center" });
   } }));
   box.replaceChildren(...parts);
+}
+
+/** A button that asks Claude about a talk you had yourself, then shows the answer in its place. */
+function howDidIDo(end) {
+  const id = state.run.id, key = `${id}/${end.id}`;
+  if (feedback.has(key)) return feedback.get(key);
+  const box = h("div", { className: "feedback" }), talk = pathTo(end.id);
+  const fill = (f) => {
+    const from = talk.find((n) => n.id === f.node);
+    box.replaceChildren(
+      h("h3", { textContent: "What worked" }), h("p", { textContent: f.worked }),
+      h("h3", { textContent: "What to change" }), h("p", { textContent: f.change }),
+      h("h3", { textContent: `Instead of “${from.say.length > 80 ? from.say.slice(0, 80) + "…" : from.say}”` }), h("p", { className: "say", textContent: f.say }),
+      h("button", { type: "button", className: "button quiet", textContent: "Try this line", onclick: () => stepIn(from.person, from.parent, f.say) }));
+  };
+  const ask = h("button", { type: "button", className: "button quiet", textContent: "How did I do?" });
+  ask.addEventListener("click", () => act(ask, async () => {
+    ask.textContent = "Reading your talk…";
+    try { fill(await api(`/runs/${id}/feedback`, { node: end.id })); } finally { ask.textContent = "How did I do?"; }
+  }));
+  box.append(ask);
+  feedback.set(key, box);
+  return box;
 }
 
 function explain(end) {
@@ -341,7 +414,7 @@ function explain(end) {
     case "stalled": return "They ran out of time without deciding." + (money ? "" : score + why);
     case "stopped": return "Cut short by the spending limit.";
     case "open": return run.status === "running" ? "Still talking." : "Not finished.";
-    default: return "This one doesn't count." + why;
+    default: return "This one doesn't count. " + (end.note ?? "");
   }
 }
 
@@ -369,8 +442,14 @@ function composer(reply, talk) {
         Object.assign(state, { selected: theirs.id, reply: null });
         await reload();
         renderScript();
-        ($("composer")?.text ?? $("script").querySelector("button"))?.focus();
-        $("script").scrollTop = $("script").scrollHeight;
+        if (matchMedia("(pointer: coarse)").matches) {  // go to the reply, not to the box: that would open the keyboard over it
+          const said = [...$("script").querySelectorAll(".speech")].at(-1);
+          said.tabIndex = -1;
+          said.focus();
+        } else {
+          ($("composer")?.text ?? $("script").querySelector("button"))?.focus();
+          $("script").scrollTop = $("script").scrollHeight;
+        }
       } finally { send.textContent = "Send"; }
     });
   });
@@ -393,10 +472,16 @@ function renderBook() {
   const line = (x, text, why) => [h("p", { className: "say", textContent: text }), why && h("p", { className: "why", textContent: why }),
     x.warning && h("p", { className: "warning", textContent: "⚠ Check this before you say it: " + x.warning })];
   const scored = run.openings.filter((o) => o.average !== null).sort((a, b) => b.average - a.average);
+  const copy = h("button", { type: "button", className: "button quiet", textContent: "Copy playbook" });
+  copy.addEventListener("click", () => act(copy, async () => {
+    try { await navigator.clipboard.writeText(bookText(run)); } catch { throw new Error("Copying isn't allowed here. Select the text and copy it instead."); }
+    copy.textContent = "Copied";
+    setTimeout(() => { copy.textContent = "Copy playbook"; }, 2000);
+  }));
   $("panel-book").replaceChildren(
     h("section", { className: "opening" }, h("h2", { textContent: "Open with" }), ...line(book.opening, book.opening.say, book.opening.when)),
     h("section", {}, h("h2", { textContent: "How each opening did" }),
-      h("p", { className: "why", textContent: (money ? "Average share of the best possible deal" : "Average score from the AI judge") + ", across all three people." }),
+      h("p", { className: "why", textContent: (money ? "Average share of the best possible deal" : "Average score from the AI judge") + ", across everyone you rehearsed with." }),
       h("div", { className: "bars" }, ...scored.flatMap((o) => {
         const bar = h("i", { title: o.say });
         bar.style.width = o.average * 100 + "%";
@@ -406,8 +491,20 @@ function renderBook() {
     h("section", {}, h("h2", { textContent: "Lines that backfired" }), h("ul", {}, ...book.avoid.map((x) => h("li", {}, ...line({}, x.line, x.what_happened).filter(Boolean))))),
     h("section", {}, h("h2", { textContent: "If they say no" }), h("ul", {}, ...book.if_no.map((x) => h("li", {},
       h("p", { className: "why", textContent: `When they say something like “${x.they_say}”` }), ...line(x, x.you_say).filter(Boolean))))),
-    h("p", { className: "fine", textContent: (run.demo ? "This is a demo playbook made of canned lines, so don't rely on it. " : run.checked ? "A second AI checked these lines for made-up facts and pressure tactics. " : "The spending limit ran out before these lines could be checked for made-up facts, so read them with care. ")
-      + "These were practice partners. The real person may react differently." }));
+    h("p", { className: "fine", textContent: (run.demo ? "This is a demo playbook made of canned lines, so don't rely on it. " : run.checked ? "AI wrote these lines, and a second check looked for made-up facts and pressure tactics. " : "These lines couldn't be checked for made-up facts, so read them with care. ")
+      + "These were practice partners. The real person may react differently." }), copy);
+}
+
+/** The playbook as plain text, to keep in your notes. */
+function bookText({ situation, playbook: b }) {
+  const warn = (x) => (x.warning ? `\n  Check first: ${x.warning}` : "");
+  const part = (title, items) => (items.length ? `${title}\n${items.join("\n")}` : null);
+  return [situation.goal,
+    part("OPEN WITH", [`"${b.opening.say}"${warn(b.opening)}`]),
+    part("LINES THAT HELPED", b.use.map((x) => `- "${x.say}" (${x.when})${warn(x)}`)),
+    part("LINES THAT BACKFIRED", b.avoid.map((x) => `- "${x.line}" (${x.what_happened})`)),
+    part("IF THEY SAY NO", b.if_no.map((x) => `- They say: "${x.they_say}"\n  You say: "${x.you_say}"${warn(x)}`)),
+  ].filter(Boolean).join("\n\n");
 }
 
 // --- the run page ----------------------------------------------------------------------------
@@ -418,16 +515,20 @@ function render() {
   $("run").hidden = false;
   $("goal").textContent = run.situation.goal;
   const second = run.splits.count ? ` ${run.splits.better} of ${run.splits.count} second tries did better than the talk they split from.` : "";
-  const spent = run.demo ? "" : ` $${run.spent.toFixed(2)} of $${run.budget.toFixed(2)} spent.`;
+  const paid = run.budget !== undefined && !run.demo;  // the phone page has no budget: it counts messages instead
+  const spent = paid ? ` $${run.spent.toFixed(2)} of $${run.budget.toFixed(2)} spent.` : run.calls && !running ? ` ${run.calls} Claude messages used.` : "";
+  const doing = run.doing ? ` ${run.doing} (message ${run.calls} of about ${Math.max(run.about, run.calls)}).` : "";
   $("progress").textContent = {
-    running: run.paused ? "Paused. Set ANTHROPIC_API_KEY and restart the app to go on." : finished < expected ? `${finished} of ${expected} conversations finished.` : "Writing your playbook…",
+    running: run.paused ? "Paused. Set ANTHROPIC_API_KEY and restart the app to go on." : finished < expected || doing ? `${finished} of ${expected} conversations finished.${doing}` : "Writing your playbook…",
     done: `${finished} conversations finished.${second}`,
-    stopped: `Stopped after ${finished} conversations.`,
+    stopped: `Stopped after ${finished} conversation${finished === 1 ? "" : "s"}.`,
     failed: run.error,
   }[run.status] + spent;
   $("stop").hidden = !running;
+  $("continue").hidden = !run.can_continue;
+  showNote();
   offerBook();
-  $("more-money").hidden = Boolean(run.demo) || running || run.budget - run.spent > 0.5;
+  $("more-money").hidden = !paid || running || run.budget - run.spent > 0.5;
   const money = run.situation.money;
   const swatch = (color, text) => { const i = h("i"); i.style.setProperty("--c", color); return h("span", {}, i, text); };
   const ramp = h("span", { className: "ramp" }, ...[0, 1, 2, 3, 4].map((s) => { const i = h("i"); i.style.setProperty("--c", `var(--s${s})`); return i; }));
@@ -437,13 +538,26 @@ function render() {
   renderBook();
 }
 
-addEventListener("hashchange", route);
-(async () => {
-  showMoney();
+/** The demo warning belongs to demo rehearsals, and to the form when a demo is all there is. */
+function showNote() {
+  $("demo-note").hidden = !(state.run ? state.run.demo : state.config?.demo);
+}
+
+async function configure() {
   try {
     state.config = await api("/config");
-    $("demo-note").hidden = !state.config.demo;
-    $("budget-field").hidden = state.config.demo;
+    $("budget-field").hidden = !state.config.model;
+    if ($("who-field").hidden && state.config.claude) $("form").rounds.value = "0";
+    $("who-field").hidden = !state.config.claude;
+    showNote();
+    showUsage();
   } catch (e) { complain(e); }
+}
+
+addEventListener("hashchange", route);
+addEventListener("config", configure);
+(async () => {
+  showMoney();
+  await configure();
   await route();
 })();

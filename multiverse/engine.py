@@ -48,7 +48,7 @@ class Engine:
         self.store, self.demo, self.live = store, demo, live
         self.tasks: dict[str, asyncio.Task] = {}
         self.budgets: dict[str, Budget] = {}
-        self.graph = self._graph().compile(checkpointer=saver)
+        self.saver, self.graph = saver, self._graph().compile(checkpointer=saver)
 
     def _graph(self) -> StateGraph:
         g = StateGraph(State)
@@ -75,9 +75,29 @@ class Engine:
             if self.live or self.store.run(run)["demo"]:
                 self._launch(run)  # an AI run without a key stays paused until there is one
 
-    def _launch(self, run: str):
-        self.tasks[run] = task = asyncio.create_task(self._drive(run))
+    def _launch(self, run: str, afresh: bool = False):
+        self.tasks[run] = task = asyncio.create_task(self._drive(run, afresh))
         task.add_done_callback(lambda _: self.tasks.pop(run, None))
+
+    def resume(self, run: str):
+        """Go on with a rehearsal that was stopped or ran into a problem."""
+        if run in self.tasks:
+            return
+        row, agents, budget, _ = self._context(run)
+        if row["status"] not in ("stopped", "failed"):
+            raise Refused("This rehearsal has already finished.")
+        budget.keep = agents.keep
+        self.store.reopen(run)
+        self.store.set_status(run, "running")
+        # The steps start over but skip what the tree already holds. Going on from the saved step
+        # could be past the point where talks are played, and then the reopened ones never would be.
+        self._launch(run, afresh=True)
+
+    async def delete(self, run: str):
+        await self.stop(run)
+        self.budgets.pop(run, None)
+        self.store.delete_run(run)
+        await self.saver.adelete_thread(run)
 
     async def wait(self, run: str):
         if task := self.tasks.get(run):
@@ -88,7 +108,7 @@ class Engine:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             if self.store.run(run)["status"] == "running":
-                self.store.finish_run(run, "stopped")
+                self.store.set_status(run, "stopped")
 
     async def close(self):
         """Shut down but leave runs marked as running, so `resume_all` picks them up."""
@@ -97,25 +117,27 @@ class Engine:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _drive(self, run: str):
+    async def _drive(self, run: str, afresh: bool):
         config = {"configurable": {"thread_id": run}, "max_concurrency": AT_ONCE, "recursion_limit": 50}
         try:
+            if afresh:
+                await self.saver.adelete_thread(run)
             # Don't use `state.next` to tell if a run is over: it is also empty between two steps.
             # Passing None continues from the last saved step, and does nothing if that was the end.
             saved = (await self.graph.aget_state(config)).values
             await self.graph.ainvoke(None if saved else {"run": run, "round": 0}, config)
-            self.store.finish_run(run, "done")
+            self.store.set_status(run, "done")
         except (RunFailed, Refused, AgentError) as e:
-            self.store.finish_run(run, "failed", str(e))
+            self.store.set_status(run, "failed", str(e))
         except BudgetExceeded:
-            self.store.finish_run(run, "failed", "The spending limit was reached before a playbook could be written.")
+            self.store.set_status(run, "failed", "The spending limit was reached before a playbook could be written.")
         except anthropic.AuthenticationError:
-            self.store.finish_run(run, "failed", "The API key was rejected. Check ANTHROPIC_API_KEY and restart.")
+            self.store.set_status(run, "failed", "The API key was rejected. Check ANTHROPIC_API_KEY and restart.")
         except anthropic.APIError as e:
-            self.store.finish_run(run, "failed", f"The AI service returned an error: {e.message}")
+            self.store.set_status(run, "failed", f"The AI service returned an error: {e.message}")
         except Exception:
             log.exception("Run %s crashed", run)
-            self.store.finish_run(run, "failed", "Something broke in the app. The server log has the details.")
+            self.store.set_status(run, "failed", "Something broke in the app. The server log has the details.")
         finally:
             if run in self.budgets:
                 self.budgets[run].keep = 0
@@ -182,10 +204,15 @@ class Engine:
         await self._play_out(run, person, self.store.path(leaf["id"]), leaf["round"])
 
     async def _review(self, state: State):
-        run, round = state["run"], state["round"] + 1
+        run = state["run"]
         row, agents, budget, s = self._context(run)
         nodes = self.store.nodes(run)
-        if round > row["rounds"] or any(n["round"] == round for n in nodes):
+        # After a restart the tree can be further on than the saved step.
+        round = max([state["round"], *(n["round"] for n in nodes)])
+        if self.store.unfinished(run):
+            return {"round": round}
+        round += 1
+        if round > row["rounds"]:
             return {"round": round}
 
         picks = []
@@ -300,7 +327,7 @@ class Engine:
             else:
                 break
         else:
-            return {**turn, "status": "void", "note": "The simulated person broke their own hidden limit, so this talk doesn't count."}
+            return {**turn, "status": "void", "note": "The simulated person broke their own rules."}
         if m.action == "talk":
             return turn
         status, value = ("agreed", deal) if m.action == "accept" else ("left", None)
@@ -334,10 +361,25 @@ class Engine:
         turn = await self._their_turn(agents, budget, s, people[person], [*talk, {**mine, "speaker": "you"}])
         if turn.get("status") == "void":
             raise Refused("The simulated person gave an answer that broke its own rules. Send that again.")
+        if not self.store.run(run):
+            raise Refused("This rehearsal was deleted.")
         with self.store.transaction():
             a = self.store.add(run, person, parent, "you", round=HUMAN, **mine)
             b = self.store.add(run, person, a, "them", round=HUMAN, **turn)
         return self.store.node(a), self.store.node(b)
+
+    async def feedback(self, run: str, node: int) -> dict:
+        """What worked in a talk the person had themselves, and a better line for its weakest moment."""
+        talk = self.store.path(node)
+        if not talk or talk[-1]["run"] != run or talk[-1]["round"] != HUMAN:
+            raise Refused("Practice a conversation yourself first.")
+        row, agents, budget, s = self._context(run)
+        if row["demo"]:
+            raise Refused("Feedback needs real AI, and this rehearsal is a demo.")
+        f = await agents.feedback(budget, s, talk)
+        mine = [n for n in talk if n["speaker"] == "you"]
+        redo = talk[f.turn] if 0 <= f.turn < len(talk) and talk[f.turn]["speaker"] == "you" else mine[-1]
+        return {"worked": f.worked, "change": f.change, "say": f.say, "node": redo["id"]}
 
     async def exam(self, run: str, n: int) -> list[tuple[float, float]]:
         """Score the coach without and with the playbook, on people it never rehearsed with."""
@@ -414,7 +456,9 @@ class Engine:
         gains = [x["after"] - x["before"] for x in results["splits"]]
         openings = sum(n["parent"] is None and n["round"] == 0 for n in nodes)
         return {
-            **row, "paused": not over and run not in self.tasks, "people": people, "nodes": nodes, "openings": results["openings"],
+            **row, "paused": not over and run not in self.tasks, "can_ask": bool(self.live) and not row["demo"],
+            "can_continue": row["status"] in ("stopped", "failed") and bool(row["demo"] or self.live),
+            "people": people, "nodes": nodes, "openings": results["openings"],
             "splits": {"count": len(gains), "better": sum(g > 0.005 for g in gains)},
             "talks": {"finished": sum(n["status"] != "open" and n["round"] >= 0 for n in nodes),
                       "expected": (openings or PEOPLE * OPENINGS) + row["rounds"] * PEOPLE * 2 * ALTERNATIVES},

@@ -9,7 +9,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from multiverse.agents import ClaudeAgents
 from multiverse.demo import DemoAgents
-from multiverse.engine import Engine
+from multiverse.engine import Engine, Refused
 from multiverse.llm import Claude
 from multiverse.models import NewRun
 from multiverse.store import Store
@@ -21,6 +21,7 @@ ANSWERS = {
     "Openings": {"lines": [LINE | {"say": f"Opening {i}"} for i in range(4)]},
     "Move": LINE | {"action": "accept"},
     "Review": {"turn": 0, "lesson": "Ask sooner.", "alternatives": [LINE, LINE]},
+    "Feedback": {"worked": "You were clear.", "change": "You gave no reason.", "turn": 7, "say": "Could we talk about 5%?"},
     "Playbook": {"opening": {"say": "Hi", "when": "First", "warning": None}, "use": [], "avoid": [], "if_no": []},
     "Check": {"problems": []},
 }
@@ -80,6 +81,39 @@ async def test_a_rejected_key_stops_the_run_with_a_clear_message(make):
     await engine.wait(run)
     view = engine.view(run)
     assert view["status"] == "failed" and "ANTHROPIC_API_KEY" in view["error"] and view["spent"] == 0
+
+
+async def test_a_failed_run_goes_on_after_the_problem_is_fixed(make):
+    broken = {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        return httpx2.Response(401, json=broken) if 20 <= calls < 40 else answer(request)
+
+    engine = make(handler)
+    run = engine.start(NewRun(**RAISE))
+    await engine.wait(run)
+    before = engine.view(run)
+    assert before["status"] == "failed" and before["can_continue"] and 0 < len(before["nodes"])
+    calls = 100
+    engine.resume(run)
+    await engine.wait(run)
+    after = engine.view(run)
+    assert after["status"] == "done" and after["error"] is None and after["talks"]["finished"] == 36
+    assert [n["id"] for n in after["nodes"][:len(before["nodes"])]] == [n["id"] for n in before["nodes"]]
+
+
+async def test_feedback_on_your_own_practice(make):
+    engine = make(answer)
+    run = engine.start(NewRun(**RAISE, rounds=0))
+    await engine.wait(run)
+    mine, theirs = await engine.say(run, 0, None, "I'd like 5% more.")
+    said = await engine.feedback(run, theirs["id"])
+    assert said["worked"] and said["say"] and said["node"] == mine["id"]  # turn 7 doesn't exist, so your last line
+    with pytest.raises(Refused):
+        await engine.feedback(run, 1)  # not something you said
 
 
 async def test_one_overloaded_moment_does_not_end_the_run(make):

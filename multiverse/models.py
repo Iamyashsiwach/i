@@ -85,6 +85,15 @@ class Review(BaseModel):
     alternatives: list[Line]
 
 
+class Feedback(BaseModel):
+    """What the rehearser hears after practicing a talk themselves."""
+
+    worked: str
+    change: str
+    turn: int
+    say: str
+
+
 class Verdict(BaseModel):
     score: int  # 0 to 100
     why: str

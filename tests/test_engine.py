@@ -146,6 +146,50 @@ class Picky(DemoAgents):
         return Check(problems=[Problem(number=0, reason="Not in the facts."), Problem(number=99, reason="?")])
 
 
+class Offline(DemoAgents):
+    down = True
+
+    async def reply(self, *args):
+        if self.down:
+            raise AgentError("The connection dropped.")
+        return await super().reply(*args)
+
+
+async def test_continue_replays_talks_that_were_cut_short(make):
+    agents = Offline()
+    engine = make(agents)
+    run = await finish(engine, RAISE)
+    view = engine.view(run)
+    assert view["status"] == "failed" and "connection dropped" in view["error"] and view["can_continue"]
+    agents.down = False
+    engine.resume(run)
+    await engine.wait(run)
+    view = engine.view(run)
+    assert view["status"] == "done" and view["talks"]["finished"] == 36
+    assert all(n["score"] is not None for n in view["nodes"] if n["status"] != "open")
+
+
+async def test_continue_after_a_stop_at_any_point_still_plays_every_round(make):
+    engine = make(DemoAgents(pace=0.002))
+    run = engine.start(NewRun(**RAISE))
+    for _ in range(4):
+        await asyncio.sleep(0.09)
+        await engine.stop(run)
+        if engine.store.run(run)["status"] == "stopped":
+            engine.resume(run)
+    await engine.wait(run)
+    view = engine.view(run)
+    assert view["status"] == "done" and view["talks"]["finished"] == 36
+    assert {n["round"] for n in view["nodes"]} == {0, 1, 2}
+
+
+async def test_a_year_is_not_taken_as_an_offer(make):
+    engine = make()
+    run = await finish(engine, RENT, rounds=0)
+    _, theirs = await engine.say(run, 0, None, "I moved in back in 2021, and I still love it here in 2026.")
+    assert theirs["status"] == "open" and theirs["offer"] <= 2000
+
+
 async def test_doubtful_playbook_is_rewritten_once_then_shown_with_a_warning(make):
     agents = Picky()
     engine = make(agents)

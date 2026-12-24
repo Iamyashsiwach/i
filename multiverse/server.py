@@ -50,6 +50,10 @@ class Say(BaseModel):
     text: str = Field(max_length=2000)
 
 
+class About(BaseModel):
+    node: int
+
+
 def create_app(data: Path, pace: float = 0.35) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -114,6 +118,18 @@ def create_app(data: Path, pace: float = 0.35) -> FastAPI:
     @app.post("/api/runs/{run}/say")
     async def say(run: str, body: Say):
         return await engine_with(run).say(run, body.person, body.parent, body.text)
+
+    @app.post("/api/runs/{run}/feedback")
+    async def feedback(run: str, body: About):
+        return await engine_with(run).feedback(run, body.node)
+
+    @app.post("/api/runs/{run}/continue", status_code=204)
+    async def go_on(run: str):
+        engine_with(run).resume(run)
+
+    @app.post("/api/runs/{run}/delete", status_code=204)
+    async def delete(run: str):
+        await engine_with(run).delete(run)
 
     @app.post("/api/runs/{run}/raise-limit")
     async def raise_limit(run: str):

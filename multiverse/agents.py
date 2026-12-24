@@ -1,7 +1,7 @@
 """The agents. Only `reply` and `judge` are ever handed a person, so nobody else can see a secret."""
 
 from .llm import Budget, Claude
-from .models import Cast, Check, Line, Move, Openings, Playbook, Review, Secret, Situation, Verdict
+from .models import Cast, Check, Feedback, Line, Move, Openings, Playbook, Review, Secret, Situation, Verdict
 
 HONEST = """Honesty rules, which come before winning:
 - Use only the true facts listed. Never invent a number, offer, deadline, person or event.
@@ -143,6 +143,20 @@ for in offer, otherwise null.
 {HONEST}"""
         lines = [*script(talk, numbered=True), f"Result: {outcome}"]
         return await self.ai.ask(budget, Review, system, lines, effort="medium")
+
+    async def feedback(self, budget: Budget, s: Situation, talk: list[dict]) -> Feedback:
+        system = f"""You coach someone who has just practiced a hard conversation. They spoke as the REHEARSER.
+
+{brief(s)}
+
+Messages are numbered. Be kind and specific, and don't flatter: if little worked, say so.
+- worked: one plain sentence on what helped most, quoting a few of their words
+- change: one plain sentence on what held them back most
+- turn: the number of the REHEARSER message that most needs a different line
+- say: what to say there instead. {SPOKEN}
+
+{HONEST}"""
+        return await self.ai.ask(budget, Feedback, system, script(talk, numbered=True), effort="medium")
 
     async def judge(self, budget: Budget, s: Situation, person: dict, talk: list[dict]) -> Verdict:
         system = f"""You judge how well a practice conversation went for the rehearser.
