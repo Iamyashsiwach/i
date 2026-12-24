@@ -19,6 +19,13 @@ class Money(BaseModel):
             raise ValueError("Your target must be different from where you are today.")
         return self
 
+    def show(self, x: float) -> str:
+        """12%, $1,800 or 3 days. The page formats amounts the same way."""
+        n = f"{x:,.10g}"
+        if self.unit in "$€£₹¥":
+            return f"-{self.unit}{n[1:]}" if x < 0 else self.unit + n
+        return n + self.unit if self.unit == "%" else f"{n} {self.unit}"
+
 
 class Situation(BaseModel):
     you: Short

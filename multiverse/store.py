@@ -64,7 +64,7 @@ class Store:
         rows = self._rows(
             "SELECT id, situation, status, demo, created FROM runs ORDER BY created DESC, rowid DESC LIMIT 50"
         )
-        return [{**r, "goal": json.loads(r.pop("situation"))["goal"]} for r in rows]
+        return [{"goal": json.loads(r.pop("situation"))["goal"], **r} for r in rows]
 
     def running(self) -> list[str]:
         return [r["id"] for r in self._rows("SELECT id FROM runs WHERE status='running'")]

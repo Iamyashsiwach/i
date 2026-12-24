@@ -417,6 +417,6 @@ class Engine:
 
 def outcome(end: dict, s: Situation) -> str:
     if end["status"] == "agreed":
-        return f"agreed at {end['value']:g} {s.money.unit}" if s.money else "agreed"
+        return f"agreed at {s.money.show(end['value'])}" if s.money else "agreed"
     return {"left": "talk ended without agreement", "stalled": "ran out of time without agreement",
             "open": "still going"}.get(end["status"], "could not be finished")

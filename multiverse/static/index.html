@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conversation Multiverse</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#">Conversation Multiverse</a>
+  <nav>
+    <label class="past" hidden>Past rehearsals <select id="past"></select></label>
+    <a class="button quiet" href="#" id="new-link">New rehearsal</a>
+  </nav>
+</header>
+<p class="demo-note" id="demo-note" hidden><strong>Demo mode.</strong> These are canned lines, not AI. Set <code>ANTHROPIC_API_KEY</code> and restart for real rehearsals.</p>
+<p class="alert" id="alert" role="alert" hidden></p>
+
+<main id="setup" hidden>
+  <h1>What conversation are you dreading?</h1>
+  <p class="lede">Rehearse it dozens of ways with simulated versions of the other person. See what works before you say it for real.</p>
+  <p class="examples">Start from an example:
+    <button type="button" class="link" data-example="raise">a raise</button>
+    <button type="button" class="link" data-example="rent">lower rent</button>
+    <button type="button" class="link" data-example="career">a career change</button>
+  </p>
+  <form id="form">
+    <label>Who are you?<input name="you" required maxlength="200" placeholder="A designer, three years on the team"></label>
+    <label>Who are you talking to?<input name="them" required maxlength="200" placeholder="My manager, who is fair but busy"></label>
+    <label>What do you want?<textarea name="goal" required maxlength="2000" rows="2" placeholder="A 20% raise at my yearly review"></textarea></label>
+    <label>True facts you can use<span class="hint">One per line. The coach may use only these, so it won't make things up.</span>
+      <textarea name="facts" rows="4" placeholder="I led the redesign that shipped in June"></textarea></label>
+    <fieldset>
+      <legend>Is it about a number?</legend>
+      <label class="check"><input type="checkbox" name="hasMoney"> Yes, such as pay, rent or a price</label>
+      <div class="three" id="money" hidden>
+        <label>Unit<input name="unit" maxlength="12" placeholder="% or $"></label>
+        <label>Where it is today<input name="today" type="number" step="any" placeholder="0"></label>
+        <label>Your target<input name="target" type="number" step="any" placeholder="20"></label>
+      </div>
+    </fieldset>
+    <div class="two">
+      <label>How much to rehearse<select name="rounds">
+        <option value="0">Quick: 12 conversations</option>
+        <option value="1">Medium: 24 conversations</option>
+        <option value="2" selected>Full: 36 conversations</option>
+      </select></label>
+      <label id="budget-field">Stop spending at (US$)<input name="budget" type="number" min="0.5" max="50" step="0.5" value="5"></label>
+    </div>
+    <button class="button" id="start">Start rehearsing</button>
+  </form>
+</main>
+
+<main id="run" hidden>
+  <div class="run-head">
+    <h1 id="goal"></h1>
+    <p id="progress"></p>
+    <p class="sr" id="news" role="status"></p>
+    <div class="run-actions">
+      <button type="button" class="button" id="read-book" hidden>Read your playbook</button>
+      <button type="button" class="button quiet" id="stop">Stop</button>
+      <button type="button" class="button quiet" id="more-money" hidden>Raise the limit by $1</button>
+    </div>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Results">
+    <button role="tab" id="tab-tree" aria-controls="panel-tree">Conversations</button>
+    <button role="tab" id="tab-book" aria-controls="panel-book">Playbook</button>
+  </div>
+  <section id="panel-tree" role="tabpanel" aria-labelledby="tab-tree">
+    <div class="split">
+      <div>
+        <div class="legend" id="legend"></div>
+        <div id="tree"></div>
+      </div>
+      <aside id="script" aria-label="Selected conversation"></aside>
+    </div>
+  </section>
+  <section id="panel-book" role="tabpanel" aria-labelledby="tab-book" hidden></section>
+</main>
+<div id="tip" hidden></div>
+</body>
+</html>

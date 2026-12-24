@@ -1,0 +1,436 @@
+"use strict";
+// Everything a person or a model wrote goes on the page as text, never as HTML.
+const $ = (id) => document.getElementById(id);
+const HUMAN = -1;
+
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in el ? (el[k] = v) : el.setAttribute(k, v);
+  el.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
+  return el;
+}
+
+function svg(tag, attrs) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  };
+  let response;
+  try {
+    response = await fetch("/api" + path, options);
+  } catch {
+    throw new Error("Can't reach the app. Is it still running in your terminal?");
+  }
+  const data = response.status === 204 ? null : await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(data.detail || `Something went wrong (${response.status}).`), { status: response.status });
+  return data;
+}
+
+const state = { config: null, run: null, selected: null, reply: null, timer: 0, watched: false };
+
+function complain(error) {
+  $("alert").textContent = error ? error.message : "";
+  $("alert").hidden = !error;
+}
+
+/** Run something from a click: one at a time, and show what went wrong. */
+async function act(button, work) {
+  complain(null);
+  button.disabled = true;
+  try { await work(); } catch (e) { complain(e); } finally { button.disabled = false; }
+}
+
+// Same rules as Money.show in models.py.
+function amount(x) {
+  const unit = state.run.situation.money.unit;
+  const n = Math.abs(x).toLocaleString("en-US", { maximumFractionDigits: 6 });
+  const sign = x < 0 ? "-" : "";
+  if (["$", "€", "£", "₹", "¥"].includes(unit)) return sign + unit + n;
+  return sign + n + (unit === "%" ? "%" : " " + unit);
+}
+
+// --- setup ----------------------------------------------------------------------------------
+
+const EXAMPLES = {
+  raise: { you: "A product designer, three years on the team", them: "My manager, who is fair but always busy", goal: "A 20% raise at my yearly review", facts: "I led the redesign that shipped in June\nSupport tickets fell by a third after it launched\nMy pay hasn't changed in two years", unit: "%", today: 0, target: 20 },
+  rent: { you: "A tenant for four years", them: "My landlord, who owns two flats and handles them alone", goal: "Lower my rent when the lease renews", facts: "I have never paid late\nI fixed the kitchen tap myself\nI'm happy to sign for two years", unit: "$", today: 2000, target: 1700 },
+  career: { you: "An accountant, 27", them: "My father, who worked hard to pay for my degree", goal: "His blessing to leave accounting and train as a chef", facts: "I have six months of savings\nA local restaurant has offered me a trainee place" },
+};
+
+function showMoney() {
+  const on = $("form").hasMoney.checked;
+  $("money").hidden = !on;
+  for (const name of ["unit", "today", "target"]) $("form")[name].required = on;
+}
+
+$("form").hasMoney.addEventListener("change", showMoney);
+for (const button of document.querySelectorAll("[data-example]")) {
+  button.addEventListener("click", () => {
+    const form = $("form"), example = EXAMPLES[button.dataset.example];
+    for (const name of ["you", "them", "goal", "facts", "unit", "today", "target"]) form[name].value = example[name] ?? "";
+    form.hasMoney.checked = "unit" in example;
+    showMoney();
+    $("start").focus();
+  });
+}
+
+$("form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const f = $("form");
+  act($("start"), async () => {
+    const { id } = await api("/runs", {
+      you: f.you.value, them: f.them.value, goal: f.goal.value,
+      facts: f.facts.value.split("\n").map((x) => x.trim()).filter(Boolean),
+      money: f.hasMoney.checked ? { unit: f.unit.value, today: Number(f.today.value), target: Number(f.target.value) } : null,
+      rounds: Number(f.rounds.value), budget: Number(f.budget.value),
+    });
+    location.hash = id;
+  });
+});
+
+// --- moving between pages --------------------------------------------------------------------
+
+async function route() {
+  clearTimeout(state.timer);
+  complain(null);
+  const id = location.hash.slice(1);
+  Object.assign(state, { run: null, selected: null, reply: null, watched: false });
+  $("setup").hidden = Boolean(id);
+  $("run").hidden = true;
+  $("new-link").hidden = !id;
+  listPast(id);
+  if (id) await poll(id);
+}
+
+async function listPast(current) {
+  try {
+    const runs = await api("/runs");
+    document.querySelector(".past").hidden = !runs.length;
+    $("past").replaceChildren(
+      h("option", { value: "", textContent: "Choose one" }),
+      ...runs.map((r) => h("option", { value: r.id, selected: r.id === current, textContent: r.goal.slice(0, 60) })));
+  } catch (e) { complain(e); }
+}
+$("past").addEventListener("change", () => { location.hash = $("past").value; });
+
+async function poll(id) {
+  // ponytail: refetches the whole tree each second. A few hundred short rows on localhost; stream changes if it grows.
+  try {
+    const run = await api("/runs/" + id);
+    if (location.hash.slice(1) !== id) return;
+    const first = !state.run, wasRunning = state.run?.status === "running";
+    state.run = run;
+    if (run.status === "running") state.watched = true;
+    if (first) showTab(run.playbook && !state.watched ? "book" : "tree");
+    render();
+    if (wasRunning && run.status !== "running") $("news").textContent = $("progress").textContent;
+    complain(null);
+  } catch (e) {
+    complain(e);
+    if (e.status === 404) { $("setup").hidden = false; return; }
+  }
+  if (location.hash.slice(1) === id && (!state.run || state.run.status === "running")) state.timer = setTimeout(poll, 1000, id);
+}
+
+async function reload() {
+  const id = state.run.id, run = await api("/runs/" + id);
+  if (state.run?.id === id) { state.run = run; render(); }
+}
+
+function showTab(name) {
+  for (const x of ["tree", "book"]) {
+    $("tab-" + x).setAttribute("aria-selected", x === name);
+    $("panel-" + x).hidden = x !== name;
+  }
+}
+for (const x of ["tree", "book"]) {
+  $("tab-" + x).addEventListener("click", () => showTab(x));
+  $("tab-" + x).addEventListener("keydown", (e) => {
+    const other = $(x === "tree" ? "tab-book" : "tab-tree");
+    if (["ArrowLeft", "ArrowRight"].includes(e.key) && !other.disabled) { other.click(); other.focus(); }
+  });
+}
+$("read-book").addEventListener("click", () => { showTab("book"); $("tab-book").focus(); });
+$("stop").addEventListener("click", () => act($("stop"), async () => { await api(`/runs/${state.run.id}/stop`, {}); await reload(); }));
+$("more-money").addEventListener("click", () => act($("more-money"), async () => { await api(`/runs/${state.run.id}/raise-limit`, {}); await reload(); }));
+
+// --- the tree --------------------------------------------------------------------------------
+
+/** Put each conversation on its own row. A split starts a new row below the talk it left. */
+function layout(person) {
+  const nodes = state.run.nodes.filter((n) => n.person === person);
+  const kids = new Map(nodes.map((n) => [n.id, []]));
+  for (const n of nodes) if (n.parent !== null) kids.get(n.parent)?.push(n);
+  const talks = [], place = new Map();
+  const walk = (start, depth) => {
+    const talk = { start, nodes: [], row: talks.length };
+    talks.push(talk);
+    const splits = [];
+    for (let n = start, d = depth; n; d++) {
+      place.set(n.id, { row: talk.row, depth: d });
+      talk.nodes.push(n);
+      const next = kids.get(n.id).find((k) => k.round === n.round);
+      for (const k of kids.get(n.id)) if (k !== next) splits.push([k, d + 1]);
+      n = next;
+    }
+    // Latest split first, so no connecting line has to cross another row.
+    for (const [k, d] of splits.reverse()) walk(k, d);
+  };
+  for (const root of nodes.filter((n) => n.parent === null)) walk(root, 0);
+  return { talks, place };
+}
+
+const ink = (talk) => {
+  const end = talk.nodes.at(-1);
+  if (talk.start.round === HUMAN) return "var(--you)";
+  return end.score === null ? "var(--waiting)" : `var(--s${Math.min(4, Math.floor(end.score * 5))})`;
+};
+
+function result(end) {
+  const money = state.run.situation.money;
+  switch (end.status) {
+    case "agreed": return "✓ " + (money ? amount(end.value) : `Agreed, ${Math.round(end.score * 100)}`);
+    case "left": return "✕ Ended" + (money ? "" : `, ${Math.round(end.score * 100)}`);
+    case "stalled": return "– No decision" + (money || !end.score ? "" : `, ${Math.round(end.score * 100)}`);
+    case "open": return end.round === HUMAN ? "Your move" : state.run.status === "running" ? "Talking…" : "Unfinished";
+    default: return "Doesn't count";
+  }
+}
+
+const pathTo = (id) => {
+  const byId = new Map(state.run.nodes.map((n) => [n.id, n])), path = [];
+  for (let n = byId.get(id); n; n = byId.get(n.parent)) path.unshift(n);
+  return path;
+};
+
+/** The whole conversation a message belongs to: what led to it, then how it went on. */
+function talkOf(id) {
+  const path = pathTo(id);
+  for (let n = path.at(-1); n;) {
+    n = state.run.nodes.find((k) => k.parent === n.id && k.round === n.round);
+    if (n) path.push(n);
+  }
+  return path;
+}
+
+function select(id) {
+  state.selected = id;
+  state.reply = null;
+  renderTree();
+  renderScript();
+  if (matchMedia("(max-width: 960px)").matches) $("script").scrollIntoView({ block: "start" });
+}
+
+function renderTree() {
+  const run = state.run, ROW = 28;
+  const focused = document.activeElement?.dataset?.key;
+  const chosen = new Set(state.selected ? talkOf(state.selected).map((n) => n.id) : []);
+  $("tree").replaceChildren(...run.people.map((person) => {
+    const { talks, place } = layout(person.idx);
+    const deepest = Math.max(11, ...[...place.values()].map((p) => p.depth));
+    const x = (p) => 2 + (p.depth / deepest) * 95, y = (p) => p.row * ROW + ROW / 2;
+    const height = talks.length * ROW;
+    const lines = svg("svg", { viewBox: `0 0 100 ${height || 1}`, preserveAspectRatio: "none", "aria-hidden": "true" });
+    const dots = [];
+    for (const talk of talks) {
+      const color = ink(talk);
+      talk.nodes.forEach((n, i) => {
+        const at = place.get(n.id), from = place.get(n.parent);
+        if (from) {
+          const d = i ? `M${x(from)} ${y(from)}L${x(at)} ${y(at)}` : `M${x(from)} ${y(from)}C${x(from)} ${y(at)} ${x(from)} ${y(at)} ${x(at)} ${y(at)}`;
+          const line = svg("path", { d, class: chosen.has(n.id) ? "on" : "" });
+          line.style.setProperty("--c", color);
+          lines.append(line);
+        }
+        const live = n.status === "open" && n === talk.nodes.at(-1) && run.status === "running" && n.round !== HUMAN;
+        const dot = h("button", {
+          type: "button", tabIndex: -1, ariaHidden: "true",
+          className: ["dot", n.speaker, live && "live", chosen.has(n.id) && "path", n.id === state.selected && "on"].filter(Boolean).join(" "),
+          onclick: () => select(n.id), onmouseenter: (e) => tip(e, n), onmouseleave: () => tip(),
+        });
+        dot.style.cssText = `left:${x(at)}%;top:${y(at)}px`;
+        dot.style.setProperty("--c", color);
+        dots.push(dot);
+      });
+    }
+    const rows = talks.map((talk) => {
+      const end = talk.nodes.at(-1), mine = talk.start.round === HUMAN;
+      return h("button", {
+        type: "button", className: "row", "data-key": "t" + talk.start.id, onclick: () => select(end.id),
+        ariaPressed: String(chosen.has(end.id) && chosen.has(talk.start.id)),
+      }, h("b", { textContent: result(end) }), h("span", { textContent: mine ? "You stepped in" : talk.start.tactic, title: mine ? "" : talk.start.tactic }));
+    });
+    const graph = h("div", { className: "graph" }, lines, ...dots);
+    graph.style.height = height + "px";
+    return h("section", { className: "person" },
+      h("div", { className: "person-head" }, h("h2", { textContent: person.name }),
+        h("button", { type: "button", className: "link", "data-key": "p" + person.idx, textContent: "Practise with them yourself", onclick: () => stepIn(person.idx, null) })),
+      h("div", { className: "lines" + (chosen.size ? " picked" : "") }, graph, h("div", { className: "rows" }, ...rows)));
+  }));
+  if (!run.people.length && run.status === "running") $("tree").append(h("p", { textContent: "Creating the people you'll talk to…" }));
+  if (focused) document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+function tip(event, node) {
+  $("tip").hidden = !node;
+  if (!node) return;
+  $("tip").textContent = `${node.speaker === "you" ? "You" : "Them"}: ${node.say.length > 160 ? node.say.slice(0, 160) + "…" : node.say}`;
+  const box = event.target.getBoundingClientRect(), size = $("tip").getBoundingClientRect();
+  $("tip").style.left = Math.max(8, Math.min(innerWidth - size.width - 8, box.left)) + "px";
+  $("tip").style.top = (box.top - size.height - 10 > 0 ? box.top - size.height - 10 : box.bottom + 10) + "px";
+}
+
+// --- one conversation, and stepping into it ----------------------------------------------------
+
+function stepIn(person, parent) {
+  state.reply = { person, parent };
+  if (parent === null) state.selected = null;
+  renderTree();
+  renderScript();
+  $("composer").text.focus();
+}
+
+function renderScript() {
+  const run = state.run, box = $("script");
+  const last = state.selected && talkOf(state.selected).at(-1);
+  // Your own conversation carries on by itself while the other person has the last word.
+  if (!state.reply && last && last.round === HUMAN && last.status === "open" && last.speaker === "them") state.reply = { person: last.person, parent: last.id };
+  const reply = state.reply;
+  if (!reply && !last) {
+    box.replaceChildren(h("p", { className: "result", textContent: "Pick a conversation to read it. You can step in at any point and try your own words." }));
+    return;
+  }
+  const talk = reply ? (reply.parent === null ? [] : pathTo(reply.parent)) : talkOf(state.selected);
+  const person = run.people[reply ? reply.person : last.person], end = talk.at(-1);
+  const parts = [h("h2", { textContent: person.name })];
+  if (!reply) parts.push(h("p", { className: "result", textContent: explain(end) }));
+  for (const n of talk) {
+    const you = n.speaker === "you";
+    parts.push(h("div", { className: `speech ${n.speaker}${!reply && n.id === state.selected && n !== end ? " here" : ""}` },
+      h("p", { className: "who" }, you ? "You" : "Them", n.round !== HUMAN && h("span", { textContent: n.tactic })),
+      h("p", { className: "said", textContent: n.say }),
+      n.before !== null && n.note && h("p", { className: "why", textContent: "Why it split here: " + n.note }),
+      you && !reply && h("button", { type: "button", className: "link", textContent: "Say something else here", onclick: () => stepIn(n.person, n.parent) })));
+  }
+  if (reply) parts.push(composer(reply, talk));
+  if (person.secret) parts.push(secrets(person));
+  box.replaceChildren(...parts);
+}
+
+function explain(end) {
+  const run = state.run, money = run.situation.money;
+  const score = end.score === null ? "" : money ? ` That is ${Math.round(end.score * 100)}% of the best deal this person could give.` : ` The AI judge gave it ${Math.round(end.score * 100)} out of 100.`;
+  const why = end.note && end.before === null ? " " + end.note : "";
+  switch (end.status) {
+    case "agreed": return (money ? `Agreed at ${amount(end.value)}.` : "Agreed.") + score + why;
+    case "left": return "The talk ended without agreement." + (money ? "" : score + why);
+    case "stalled": return "They ran out of time without deciding." + (money ? "" : score + why);
+    case "stopped": return "Cut short by the spending limit.";
+    case "open": return run.status === "running" ? "Still talking." : "Not finished.";
+    default: return "This one doesn't count." + why;
+  }
+}
+
+function composer(reply, talk) {
+  const send = h("button", { className: "button", textContent: "Send" });
+  const text = h("textarea", { name: "text", rows: 3, required: true, maxLength: 2000 });
+  text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+  const cancel = h("button", { type: "button", className: "button quiet", textContent: "Cancel", onclick: () => {
+    state.reply = null;
+    if (talk.at(-1)?.round === HUMAN) state.selected = null;
+    renderTree();
+    renderScript();
+  } });
+  const form = h("form", { id: "composer" }, h("label", {}, talk.length ? "Your reply" : "How would you open?", text), h("div", {}, send, cancel));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    act(send, async () => {
+      send.textContent = "They're thinking…";
+      try {
+        const [, theirs] = await api(`/runs/${state.run.id}/say`, { ...reply, text: text.value });
+        Object.assign(state, { selected: theirs.id, reply: null });
+        await reload();
+        renderScript();
+        ($("composer")?.text ?? $("script").querySelector("button"))?.focus();
+        $("script").scrollTop = $("script").scrollHeight;
+      } finally { send.textContent = "Send"; }
+    });
+  });
+  return form;
+}
+
+function secrets(person) {
+  const facts = [["Mood", person.secret.mood], ["Dealing with", person.secret.pressure], ["Moved by", person.secret.moved_by], ["Put off by", person.secret.put_off_by]];
+  if (person.lim !== null) facts.unshift(["Furthest they could go", amount(person.lim)]);
+  return h("details", {}, h("summary", { textContent: "What they were hiding" }),
+    h("dl", {}, ...facts.map(([k, v]) => h("div", {}, h("dt", { textContent: k }), h("dd", { textContent: v })))));
+}
+
+// --- playbook --------------------------------------------------------------------------------
+
+function renderBook() {
+  const run = state.run, book = run.playbook, money = run.situation.money;
+  $("tab-book").disabled = !book;
+  if (!book) return;
+  const line = (x, text, why) => [h("p", { className: "say", textContent: text }), why && h("p", { className: "why", textContent: why }),
+    x.warning && h("p", { className: "warning", textContent: "⚠ Check this before you say it: " + x.warning })];
+  const scored = run.openings.filter((o) => o.average !== null).sort((a, b) => b.average - a.average);
+  $("panel-book").replaceChildren(
+    h("section", { className: "opening" }, h("h2", { textContent: "Open with" }), ...line(book.opening, book.opening.say, book.opening.when)),
+    h("section", {}, h("h2", { textContent: "How each opening did" }),
+      h("p", { className: "why", textContent: (money ? "Average share of the best possible deal" : "Average score from the AI judge") + ", across all three people." }),
+      h("div", { className: "bars" }, ...scored.flatMap((o) => {
+        const bar = h("i", { title: o.say });
+        bar.style.width = o.average * 100 + "%";
+        return [h("span", { textContent: o.tactic }), h("div", {}, bar), h("b", { textContent: Math.round(o.average * 100) + "%" })];
+      }))),
+    h("section", {}, h("h2", { textContent: "Lines that helped" }), h("ul", {}, ...book.use.map((x) => h("li", {}, ...line(x, x.say, x.when).filter(Boolean))))),
+    h("section", {}, h("h2", { textContent: "Lines that backfired" }), h("ul", {}, ...book.avoid.map((x) => h("li", {}, ...line({}, x.line, x.what_happened).filter(Boolean))))),
+    h("section", {}, h("h2", { textContent: "If they say no" }), h("ul", {}, ...book.if_no.map((x) => h("li", {},
+      h("p", { className: "why", textContent: `When they say something like “${x.they_say}”` }), ...line(x, x.you_say).filter(Boolean))))),
+    h("p", { className: "fine", textContent: (run.checked ? "A second AI checked these lines for made-up facts and pressure tactics. " : "The spending limit ran out before these lines could be checked for made-up facts, so read them with care. ")
+      + "These were practice partners. The real person may react differently." }));
+}
+
+// --- the run page ----------------------------------------------------------------------------
+
+function render() {
+  const run = state.run, running = run.status === "running", { finished, expected } = run.talks;
+  document.title = `${run.goal ?? run.situation.goal} · Conversation Multiverse`;
+  $("run").hidden = false;
+  $("goal").textContent = run.situation.goal;
+  const second = run.splits.count ? ` ${run.splits.better} of ${run.splits.count} second tries did better than the talk they split from.` : "";
+  const spent = run.demo ? "" : ` $${run.spent.toFixed(2)} of $${run.budget.toFixed(2)} spent.`;
+  $("progress").textContent = {
+    running: finished < expected ? `${finished} of ${expected} conversations finished.` : "Writing your playbook…",
+    done: `${finished} conversations finished.${second}`,
+    stopped: `Stopped after ${finished} conversations.`,
+    failed: run.error,
+  }[run.status] + spent;
+  $("stop").hidden = !running;
+  $("read-book").hidden = running || !run.playbook;
+  $("more-money").hidden = Boolean(run.demo) || running || run.budget - run.spent > 0.5;
+  const money = run.situation.money;
+  const swatch = (color, text) => { const i = h("i"); i.style.setProperty("--c", color); return h("span", {}, i, text); };
+  const ramp = h("span", { className: "ramp" }, ...[0, 1, 2, 3, 4].map((s) => { const i = h("i"); i.style.setProperty("--c", `var(--s${s})`); return i; }));
+  $("legend").replaceChildren(h("span", {}, "Poor", ramp, money ? "Best possible deal" : "Best score"), swatch("var(--you)", "You stepped in"), h("span", {}, "Solid dot: you. Hollow dot: them."));
+  renderTree();
+  if (!state.reply) renderScript();
+  renderBook();
+}
+
+addEventListener("hashchange", route);
+(async () => {
+  showMoney();
+  try {
+    state.config = await api("/config");
+    $("demo-note").hidden = !state.config.demo;
+    $("budget-field").hidden = state.config.demo;
+  } catch (e) { complain(e); }
+  await route();
+})();

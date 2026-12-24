@@ -9,7 +9,6 @@ import random
 import re
 
 from .models import Avoid, Cast, Check, Comeback, Line, Move, Playbook, Review, Secret, Situation, Tip, Verdict
-from .agents import num
 
 LINES = {
     "Show your work": "Here's what I'd point to: {fact}. I'd like us to talk about {ask}.",
@@ -41,7 +40,7 @@ class DemoAgents:
         offer, ask = None, "this"
         if s.money:
             offer = _step(s, s.money.target, share)
-            ask = f"{num(offer)} {s.money.unit}"
+            ask = s.money.show(offer)
         return Line(tactic=tactic, say=LINES[tactic].format(fact=fact, ask=ask), offer=offer)
 
     async def cast(self, budget, s, n) -> list[Secret]:
@@ -61,7 +60,7 @@ class DemoAgents:
         turn = sum(n["speaker"] == "you" for n in talk)
         offer = next((n["offer"] for n in reversed(talk) if n["speaker"] == "them" and n["offer"] is not None), None)
         if offer is not None and turn >= 4:
-            return Move(tactic="Take the deal", say=f"{num(offer)} {s.money.unit} works for me. Thank you.",
+            return Move(tactic="Take the deal", say=f"{s.money.show(offer)} works for me. Thank you.",
                         offer=offer, action="accept")
         rng = random.Random("".join(n["say"] for n in talk) + str(playbook))
         line = self._line(s, rng.choice(list(LINES)), 1 - 0.12 * turn)
@@ -85,9 +84,9 @@ class DemoAgents:
             asked = float(typed[-1])
         up = 1 if s.money.target > s.money.today else -1
         if asked is not None and (can_do - asked) * up >= 0:
-            return Move(tactic="Agrees", say=f"{num(asked)} {s.money.unit}? Yes, I can do that.",
+            return Move(tactic="Agrees", say=f"{s.money.show(asked)}? Yes, I can do that.",
                         offer=asked, action="accept")
-        return Move(tactic="Counters", say=f"That's more than I can do. I could look at {num(can_do)} {s.money.unit}.",
+        return Move(tactic="Counters", say=f"That's more than I can do. I could look at {s.money.show(can_do)}.",
                     offer=can_do, action="talk")
 
     async def review(self, budget, s, talk, outcome, n) -> Review:

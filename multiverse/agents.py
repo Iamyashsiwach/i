@@ -19,8 +19,8 @@ def brief(s: Situation) -> str:
     facts = "\n".join(f"- {f}" for f in s.facts) or "- (none given)"
     money = ""
     if s.money:
-        money = (f"\nThe number being discussed is in {s.money.unit}. Today it is {num(s.money.today)}; "
-                 f"the target is {num(s.money.target)}. No agreement means it stays at {num(s.money.today)}.")
+        today, target = s.money.show(s.money.today), s.money.show(s.money.target)
+        money = f"\nThe number: today it is {today}; the target is {target}. No agreement means it stays at {today}."
     return f"Rehearsing: {s.you}\nTalking to: {s.them}\nWhat they want: {s.goal}{money}\nTrue facts:\n{facts}"
 
 
@@ -106,8 +106,8 @@ actually said and respond to that. {SPOKEN}
         limit = ""
         if s.money:
             limit = f"""
-Your hard limit is {num(person['lim'])} {s.money.unit}. Never offer or accept anything past it. Never state it
-or hint that you have one. Start close to {num(s.money.today)} and move only when given a reason that matters to you."""
+Your hard limit is {s.money.show(person['lim'])}. Never offer or accept anything past it. Never state it
+or hint that you have one. Start close to {s.money.show(s.money.today)} and move only when given a reason that matters to you."""
         system = f"""You are playing the other person in a practice conversation, so the rehearser can prepare
 for the real one. Being too easy on them would hurt them. Being unfairly harsh would too.
 
