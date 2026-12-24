@@ -33,6 +33,21 @@ def script(talk: list[dict], numbered: bool = False) -> list[str]:
     return out or ["(Nobody has spoken yet.)"]
 
 
+def evidence(results: dict) -> list[str]:
+    def pct(x):
+        return "no score" if x is None else f"{x:.0%}"
+
+    openings = [f'- {o["tactic"]}, average {pct(o["average"])}, results: {"; ".join(o["ends"])}\n  "{o["say"]}"'
+                for o in results["openings"]]
+    splits = [f'- {pct(x["before"])} became {pct(x["after"])} by trying "{x["say"]}" ({x["tactic"]}). '
+              f'Noted: {x["lesson"]}' for x in results["splits"]]
+    talks = [f"{title} conversation, {t['outcome']}, score {pct(t['score'])}:\n" + "\n".join(script(t["talk"]))
+             for title in ("best", "worst") for t in results[title]]
+    return ["Scores: 100% is the best result that was possible with that person, 0% is no gain.",
+            "Openings, each tried on every type of person:\n" + "\n".join(openings),
+            "Moments replayed with a different line:\n" + ("\n".join(splits) or "(none)"), *talks]
+
+
 class ClaudeAgents:
     demo = False
 
@@ -141,7 +156,7 @@ Score 0 to 100. 0: no progress, or things got worse. 50: a real step, such as a 
 polished it sounded. In why, give the reason in one plain sentence."""
         return await self.ai.ask(budget, Verdict, system, script(talk), effort="medium")
 
-    async def playbook(self, budget: Budget, s: Situation, evidence: str, problems: list[str]) -> Playbook:
+    async def playbook(self, budget: Budget, s: Situation, results: dict, problems: list[str]) -> Playbook:
         fix = "\n\nA checker found problems in your last version. Fix them:\n" + "\n".join(problems) if problems else ""
         system = f"""You turn rehearsal results into a one-page playbook for the real conversation.
 
@@ -156,7 +171,8 @@ person they will meet, so say what to listen for. Leave warning as null everywhe
 {SPOKEN} Keep explanations to one plain sentence.
 
 {HONEST}{fix}"""
-        return await self.ai.ask(budget, Playbook, system, [evidence], max_tokens=8_000, effort="medium", last_step=True)
+        return await self.ai.ask(budget, Playbook, system, evidence(results), max_tokens=8_000,
+                                 effort="medium", last_step=True)
 
     async def check(self, budget: Budget, s: Situation, lines: list[str]) -> Check:
         system = f"""You check lines someone is about to say in a real conversation.

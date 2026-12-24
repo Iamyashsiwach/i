@@ -8,6 +8,7 @@ from multiverse.agents import ClaudeAgents
 from multiverse.llm import AgentError, Budget, BudgetExceeded, Claude, cost
 from multiverse.models import Move, Secret, Situation
 
+RESULTS = {"openings": [], "splits": [], "best": [], "worst": []}
 GOOD = json.dumps({"tactic": "ask", "say": "Hello", "offer": None, "action": "talk"})
 
 
@@ -129,7 +130,7 @@ async def test_secrets_only_reach_the_person_and_the_judge():
         return request["system"] + json.dumps(request["messages"])
 
     for method, args in {"openings": (4,), "coach": (talk, None), "review": (talk, "no deal", 2),
-                         "playbook": ("evidence", []), "check": (["line"],)}.items():
+                         "playbook": (RESULTS, []), "check": (["line"],)}.items():
         assert "ZEBRA" not in await sent(method, *args), method
     person = {"secret": secret.model_dump(), "lim": 13.0}
     shown = await sent("reply", person, talk, "")
