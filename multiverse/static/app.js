@@ -20,6 +20,7 @@ const ICONS = {
   back: "M15 5l-7 7 7 7",
   send: "M12 19.5V5M5.5 11.5L12 5l6.5 6.5",
   end: "M2.5 14.6c5.2-5 13.8-5 19 0l-2.2 3-4.4-1.5v-2.7c-1.9-.5-3.9-.5-5.8 0v2.7l-4.4 1.5Z",
+  bulb: "M9 18.5h6M10 21.5h4M12 2.5a6.5 6.5 0 0 0-3.8 11.8c.6.5.9 1.1.9 1.8h5.8c0-.7.3-1.3.9-1.8A6.5 6.5 0 0 0 12 2.5Z",
   mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21",
 };
 function icon(name) {
@@ -146,6 +147,21 @@ function showMoney() {
 $("form").hasMoney.addEventListener("change", showMoney);
 $("form").addEventListener("change", showUsage);
 
+// What you typed is still there if the page closes before you start.
+const DRAFT = "multiverse-draft", TYPED = ["you", "them", "goal", "facts", "unit", "today", "target"];
+function keepDraft() {
+  const f = $("form"), draft = Object.fromEntries(TYPED.map((x) => [x, f[x].value]));
+  if (!f.hasMoney.checked) delete draft.unit;
+  try { localStorage.setItem(DRAFT, JSON.stringify(draft)); } catch { /* storage is off */ }
+  showTopic();
+}
+for (const kind of ["input", "change"]) $("form").addEventListener(kind, keepDraft);
+/** Beside the button that calls at once, say what the call will be about. */
+function showTopic() {
+  const goal = $("form").goal.value.trim();
+  $("topic").textContent = goal ? `This will be about: ${goal.length > 90 ? goal.slice(0, 90) + "…" : goal}.`.replace(/([.?!])\.$/, "$1") + " You can change it below." : "It uses the raise example unless you fill in your own below.";
+}
+
 /** Only on the phone page, where a rehearsal can use the person's own Claude plan. */
 const withClaude = () => Boolean(state.config?.claude) && $("form").who.value === "claude";
 function showUsage() {
@@ -156,11 +172,13 @@ function showUsage() {
 $("form").who.addEventListener("change", () => { if (withClaude()) $("form").rounds.value = "0"; });
 function fillIn(example) {
   const form = $("form");
-  for (const name of ["you", "them", "goal", "facts", "unit", "today", "target"]) form[name].value = example[name] ?? "";
+  for (const name of TYPED) form[name].value = example[name] ?? "";
   form.hasMoney.checked = "unit" in example;
   showMoney();
   showUsage();
+  keepDraft();
 }
+try { fillIn(JSON.parse(localStorage.getItem(DRAFT)) ?? {}); } catch { showTopic(); /* storage is off */ }
 for (const button of document.querySelectorAll("[data-example]")) {
   button.addEventListener("click", () => {
     fillIn(EXAMPLES[button.dataset.example]);
@@ -185,7 +203,7 @@ $("form").addEventListener("submit", (event) => {
   act($("start"), async () => { location.hash = await begin(); });
 });
 
-// Straight into a call. The quick pre-written rehearsal makes the people at once, and Claude still answers you if it can.
+// Straight into a call: people to talk to, without the talks they would have by themselves. Claude answers you if it can.
 let callNext = null;  // the rehearsal to start talking in as soon as it is on screen
 for (const button of document.querySelectorAll(".talk-now")) button.addEventListener("click", () => {
   const f = $("form");
@@ -195,9 +213,7 @@ for (const button of document.querySelectorAll(".talk-now")) button.addEventList
   Voice.warmUp(true);
   Ears.wake();
   act(button, async () => {
-    const id = await begin({ rounds: 0, ai: false });
-    for (let run; (run = await api("/runs/" + id)).status === "running" && !run.people.length;) await new Promise((r) => setTimeout(r, 50));
-    location.hash = callNext = id;
+    location.hash = callNext = await begin({ practice: true, ai: false });
   });
 });
 
@@ -218,15 +234,22 @@ async function route() {
   if (!id) listPast();
   if (id) await poll(id);
   backToCall(id);
+  if (history.state?.talk && !$("run").classList.contains("reading")) history.back();  // reloaded during a talk that is no longer open
 }
 
 async function listPast() {
   try {
     const runs = await api("/runs");
     $("past-box").hidden = !runs.length;
-    $("past").replaceChildren(...runs.map((r) => h("li", {}, h("a", { href: "#" + r.id }, h("span", { textContent: r.goal }), icon("back")))));
+    $("past").replaceChildren(...runs.map((r) => h("li", {}, h("a", { href: "#" + r.id }, h("span", { textContent: r.goal }, h("small", { textContent: about(r) })), icon("back")))));
   } catch (e) { complain(e); }
 }
+function about(r) {
+  const made = new Date(/Z$/.test(r.created) ? r.created : r.created.replace(" ", "T") + "Z"), today = made.toDateString() === new Date().toDateString();
+  return [today ? "Today" : made.toLocaleDateString("en-US", { month: "short", day: "numeric" }), r.practice ? "Practice" : r.demo ? "Demo" : "Real AI",
+    { running: "Still going", stopped: "Stopped", failed: "Paused" }[r.status], r.tries && `You practiced ${times(r.tries)}`].filter(Boolean).join(" · ");
+}
+const times = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 
 async function poll(id) {
   // ponytail: refetches the whole tree each second. A few hundred short rows on localhost; stream changes if it grows.
@@ -310,6 +333,13 @@ $("delete").addEventListener("click", () => {
   }
   act($("delete"), async () => { await api(`/runs/${state.run.id}/delete`, {}); location.hash = ""; });
 });
+/** The same situation again, to change something or to play it out in full. */
+$("again").addEventListener("click", () => {
+  const { facts, money, ...s } = state.run.situation;
+  fillIn({ ...s, facts: facts.join("\n"), ...money });
+  addEventListener("hashchange", () => $("form").scrollIntoView(), { once: true });
+  location.hash = "";
+});
 $("more-money").addEventListener("click", () => act($("more-money"), async () => { await api(`/runs/${state.run.id}/raise-limit`, {}); await reload(); }));
 
 // --- the tree --------------------------------------------------------------------------------
@@ -389,7 +419,7 @@ function select(id) {
 /** On a phone a talk is a page of its own, so the phone's Back button should leave the talk, not the rehearsal. */
 function openTalk() {
   if (!narrow.matches || $("run").classList.contains("reading")) return;
-  history.pushState({ talk: true }, "");
+  if (!history.state?.talk) history.pushState({ talk: true }, "");  // it is there already if the page was reloaded during a talk
   $("run").classList.add("reading");
   arrive("translateX(60%)", $("script"));
 }
@@ -497,7 +527,7 @@ function renderScript() {
   const reply = state.reply;
   $("run").classList.toggle("reading", Boolean(reply || last));
   if (!reply && !last) {
-    box.replaceChildren(h("p", { className: "result", textContent: "Pick a conversation to read it. You can step in at any point and try your own words." }));
+    box.replaceChildren(h("p", { className: "result", textContent: run.practice && !run.nodes.length ? "Tap Practice beside someone. Each of them reacts differently." : "Pick a conversation to read it. You can step in at any point and try your own words." }));
     return;
   }
   const talk = reply ? (reply.parent === null ? [] : pathTo(reply.parent)) : talkOf(state.selected);
@@ -536,6 +566,10 @@ function showVoice() {
     $("listen").hidden = !Voice.canRead;
     $("listen").textContent = Voice.reading ? "Stop reading" : "Listen to this talk";
   }
+  if ($("hear-book")) {
+    $("hear-book").hidden = !Voice.canRead;
+    $("hear-book").textContent = Voice.reading ? "Stop reading" : "Listen to it";
+  }
   showCall();
   if (!$("composer")) return;
   $("call-them").hidden = !canCall();
@@ -570,7 +604,7 @@ function howDidIDo(end) {
     ask.textContent = "Reading your talk…";
     try { await box.ask(); } finally { ask.textContent = "How did I do?"; }
   }));
-  box.append(ask);
+  if (end.feedback) fill(end.feedback); else box.append(ask);
   feedback.set(key, box);
   return box;
 }
@@ -618,6 +652,7 @@ const ORDERS = [  // only when it is all you say, so that a line in the talk is 
   ["end", /^stop (listening|practicing)$|^(end|stop) (the |this )?(call|talk)$|^hang up$/],  // the small model often mishears "call"
   ["again", /^(start over|try again)$/],
   ["how", /^how did i do$/],
+  ["hint", /^(give me |i need )?(a )?hint$|^help( me)?$|^what (should|do|can) i say$|^im stuck$/],
 ];
 
 async function callThem(reply) {
@@ -632,7 +667,7 @@ async function callThem(reply) {
   };
   /** The app itself speaking, in the voice that isn't theirs. It also goes on the screen, whole or as a title and a line. */
   const tell = (text, title = text, line = "") => { now(title, line); return read({ you: true, say: text }); };
-  let said = "";
+  let said = "", idea = "", began = false;
   complain(null);
   for (const a of $("script").getAnimations()) a.finish();  // a call can't fill the screen from inside something that is moving
   renderScript();
@@ -644,6 +679,7 @@ async function callThem(reply) {
     now("Turning on the microphone…");
     await Ears.open((mb, of) => now(`Getting the speech model: ${mb} of ${of} MB`, "Only the first time."));
     if (!on()) return;
+    began = true;
     try { sessionStorage.removeItem(CALLING); } catch { /* storage is off */ }
     navigator.wakeLock?.request("screen").then((lock) => { if (on()) call.lock = lock; else lock.release(); }, () => {});
     let level = 0;
@@ -656,8 +692,9 @@ async function callThem(reply) {
     });
     await tell(reply.parent === null ? "They're listening. How would you open?" : "Go ahead.");
     while (on()) {
-      now("Listening. Just talk.", "", true);
-      said = await Ears.hear((text, talking) => now(talking ? "I hear you…" : "Listening. Just talk.", text, true));
+      const ready = idea ? "Listening. You could say:" : "Listening. Just talk.";
+      now(ready, idea, true);
+      said = await Ears.hear((text, talking) => now(talking ? "I hear you…" : text ? "Listening. Just talk." : ready, text || idea, true));
       if (said === null || !on()) return;
       if (!said) {
         await tell("Sorry, I didn't catch that.");
@@ -673,10 +710,15 @@ async function callThem(reply) {
         renderTree();
         renderScript();
         await tell("From the top. How would you open?");
-      } else if (order === "how" && state.run.can_ask && last !== null && nodeOf(last).round === HUMAN) {
-        now("Reading your talk…");
-        const f = await howDidIDo(nodeOf(last)).ask();
-        await tell(`What worked: ${f.worked} What to change: ${f.change} You could say: ${f.say}`, "You could say:", f.say);
+      } else if (order === "how" && !(state.run.can_ask && last !== null && nodeOf(last).round === HUMAN)) {
+        await tell(state.run.can_ask ? "Say something to them first." : "That needs Claude, which isn't connected here.");
+      } else if (order === "how" || (order === "hint" && reply)) {
+        now(order === "how" ? "Reading your talk…" : "Finding you a line…");
+        try {
+          const f = order === "how" ? await howDidIDo(nodeOf(last)).ask() : await api(`/runs/${state.run.id}/hint`, reply);
+          idea = f.say;  // it stays on the screen until you have answered
+          await tell(`${order === "how" ? `What worked: ${f.worked} What to change: ${f.change} ` : ""}You could say: ${idea}`, "You could say:", idea);
+        } catch (e) { await tell(e.message); }  // the talk itself is fine, so the call goes on
       } else if (!reply) {
         await tell("That talk is over. Say start over, or stop listening.");
       } else {
@@ -684,10 +726,10 @@ async function callThem(reply) {
         now("They're thinking…", said);
         const theirs = await say(reply, said.slice(0, 2000));
         if (!theirs || !on()) return;
-        said = "";
+        said = idea = "";
         reply = state.reply;  // none once the talk has ended
         now("They're speaking…", theirs.say);
-        await read({ person, say: theirs.say }, ...(reply ? [] : [{ you: true, say: explain(theirs) }]));
+        await read({ person, say: theirs.say }, ...(reply ? [] : [{ you: true, say: explain(theirs) + (bestYet(theirs) ? " That's your best so far." : "") }]));
       }
     }
   } catch (e) {
@@ -695,7 +737,17 @@ async function callThem(reply) {
     hangUp();
     if (said && $("composer")) $("composer").text.value = said;  // so that your line isn't lost
     complain(e);
+    if (began && Voice.canRead) Voice.read([{ you: true, say: e.message }]).catch(() => {});  // you may not be looking
   }
+}
+
+/** Your own finished talks that have a score. */
+const scored = (run) => run.nodes.filter((n) => n.round === HUMAN && n.score !== null);
+const bestYet = (end) => end.score > 0 && scored(state.run).length > 1 && scored(state.run).every((n) => n.id === end.id || n.score < end.score);
+function practiced(run) {
+  const mine = run.nodes.filter((n) => n.round === HUMAN), goes = mine.filter((n) => n.speaker === "you" && !mine.some((m) => m.id === n.parent)).length;
+  const best = run.situation.money && scored(run).filter((n) => n.value !== null).sort((a, b) => b.score - a.score)[0];
+  return goes ? `You practiced ${times(goes)}${best ? `, best ${amount(best.value)}` : ""}.` : "";
 }
 
 /** Ends the call if there is one, and anything being read aloud. */
@@ -721,7 +773,8 @@ function backToCall(id) {
   if (state.run?.people.length && callNext === id) {
     callNext = null;
     showTab("tree");
-    stepIn(0, null);
+    const { people, nodes } = state.run, goes = (p) => nodes.filter((n) => n.person === p.idx && n.round === HUMAN && n.parent === null).length;
+    stepIn(people.reduce((a, b) => (goes(b) < goes(a) ? b : a)).idx, null);  // whoever you have talked to least
     return void callThem(state.reply);
   }
   try {
@@ -734,13 +787,14 @@ function backToCall(id) {
 }
 
 function callPanel() {
-  const orders = ["“start over”", state.run.can_ask && "“how did I do”", "“stop listening”"].filter(Boolean);
+  const orders = ["“give me a hint”", "“start over”", state.run.can_ask && "“how did I do”", "“stop listening”"].filter(Boolean);
   return h("div", { id: "call", className: "call" },
     h("h2", { textContent: state.call.name }),
     h("div", { className: "orb", ariaHidden: "true" }, icon("mic"), h("b", {}, h("i"), h("i"), h("i"))),
     h("p", { id: "doing", className: "doing", role: "status" }),
     h("p", { id: "heard", className: "heard" }),
     h("div", { className: "keys" },
+      h("button", { type: "button", id: "hint", className: "key", onclick: () => Ears.say("hint") }, icon("bulb"), "Hint"),
       h("button", { type: "button", id: "cut-in", className: "key", onclick: Voice.hush }, icon("mic"), "Cut in"),
       h("button", { type: "button", id: "hang-up", className: "key stop", onclick: () => { hangUp(); $("call-them")?.querySelector("button").focus({ preventScroll: true }); } }, icon("end"), "End call")),
     h("p", { className: "hint", textContent: `You can also say ${orders.slice(0, -1).join(", ")} or ${orders.at(-1)}.` }));
@@ -756,6 +810,8 @@ function showCall() {
   $("heard").textContent = heard;
   $("call").dataset.turn = live ? "you" : Voice.reading ? "them" : "";
   $("cut-in").hidden = !Voice.reading;
+  $("hint").hidden = Voice.reading;  // one or the other, so that End call never moves
+  $("hint").disabled = !live;
 }
 
 function composer(reply, talk) {
@@ -767,6 +823,10 @@ function composer(reply, talk) {
     complain(null);
     (Voice.listening ? Voice.finish() : Voice.listen(text)).catch(complain);
   } });
+  const stuck = h("button", { type: "button", id: "stuck", className: "button quiet", onclick: () => act(stuck, async () => {
+    const { say } = await api(`/runs/${state.run.id}/hint`, reply);
+    text.value = [text.value.trim(), say].filter(Boolean).join("\n");
+  }) }, icon("bulb"), "Give me a line");
   const aloud = h("input", { type: "checkbox", role: "switch", checked: Voice.aloud, onchange: () => { Voice.aloud = aloud.checked; } });
   const cancel = h("button", { type: "button", className: "button quiet", textContent: "Cancel", onclick: () => {
     hangUp();
@@ -783,7 +843,7 @@ function composer(reply, talk) {
       h("p", { className: "blocked", hidden: true })),
     h("div", { className: "write" }, text, send),
     h("p", { id: "keyboard-mic", className: "hint", textContent: "To speak instead of typing, tap the microphone on your keyboard, if it has one." }),
-    h("div", { className: "more" }, speak, cancel),
+    h("div", { className: "more" }, speak, stuck, cancel),
     h("label", { id: "aloud" }, "Read their replies aloud", aloud));
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -853,6 +913,13 @@ function renderBook() {
     copy.textContent = "Copied";
     setTimeout(() => { copy.textContent = "Copy playbook"; }, 2000);
   }));
+  const listen = h("button", { type: "button", id: "hear-book", className: "button quiet", onclick: () => {
+    if (Voice.reading) return Voice.hush();
+    complain(null);
+    const app = (say) => ({ person: 0, say }), you = (say) => ({ you: true, say });
+    Voice.read([app("Open with:"), you(book.opening.say), ...(book.use.length ? [app("Lines that helped.")] : []), ...book.use.flatMap((x) => [app(x.when), you(x.say)]),
+      ...book.if_no.flatMap((x) => [app(`If they say: ${x.they_say}`), you(x.you_say)])]).catch(complain);
+  } });
   $("panel-book").replaceChildren(
     h("section", { className: "opening" }, h("h2", { textContent: "Open with" }), ...line(book.opening, book.opening.say, book.opening.when)),
     h("section", {}, h("h2", { textContent: "How each opening did" }),
@@ -866,8 +933,9 @@ function renderBook() {
     h("section", { className: "bad" }, h("h2", { textContent: "Lines that backfired" }), h("ul", {}, ...book.avoid.map((x) => h("li", {}, ...line({}, x.line, x.what_happened).filter(Boolean))))),
     h("section", {}, h("h2", { textContent: "If they say no" }), h("ul", {}, ...book.if_no.map((x) => h("li", {},
       h("p", { className: "say they" }, h("span", { className: "sr", textContent: "They say: " }), x.they_say), ...line(x, x.you_say).filter(Boolean))))),
-    h("div", { className: "fine" }, copy, h("p", { textContent: (run.demo ? "This is a demo playbook made of canned lines, so don't rely on it. " : run.checked ? "AI wrote these lines, and a second check looked for made-up facts and pressure tactics. " : "These lines couldn't be checked for made-up facts, so read them with care. ")
+    h("div", { className: "fine" }, h("div", { className: "more" }, listen, copy), h("p", { textContent: (run.demo ? "This is a demo playbook made of canned lines, so don't rely on it. " : run.checked ? "AI wrote these lines, and a second check looked for made-up facts and pressure tactics. " : "These lines couldn't be checked for made-up facts, so read them with care. ")
       + "These were practice partners. The real person may react differently." })));
+  showVoice();
 }
 
 /** The playbook as plain text, to keep in your notes. */
@@ -894,16 +962,20 @@ function render() {
   const paid = run.budget !== undefined && !run.demo;  // the phone page has no budget: it counts messages instead
   const spent = paid ? ` $${run.spent.toFixed(2)} of $${run.budget.toFixed(2)} spent.` : run.calls && !running ? ` ${run.calls} Claude messages used.` : "";
   const doing = run.doing ? ` ${run.doing} (message ${run.calls} of about ${Math.max(run.about, run.calls)}).` : "";
-  $("progress").textContent = {
+  const mine = practiced(run);
+  $("progress").textContent = run.practice ? mine || "Just you and them, nothing played out for you." : {
     running: run.paused ? "Paused. Set ANTHROPIC_API_KEY and restart the app to go on." : finished < expected || doing ? `${finished} of ${expected} conversations finished.${doing}` : "Writing your playbook…",
     done: `${finished} conversations finished, ${agreed} in agreement.${second}`,
     stopped: `Stopped after ${finished} conversation${finished === 1 ? "" : "s"}.`,
     failed: run.error,
-  }[run.status] + spent;
+  }[run.status] + spent + (mine && " " + mine);
   $("bar").hidden = !running;
   Object.assign($("bar"), { max: expected || 1, value: finished });
   $("stop").hidden = !running;
   $("continue").hidden = !run.can_continue;
+  $("again").hidden = running;
+  $("again").textContent = run.practice ? "Play out every way it could go" : "Change it and run again";
+  $("thumb").parentElement.hidden = Boolean(run.practice);  // no talks of its own, so no playbook
   showNote();
   offerBook();
   $("more-money").hidden = !paid || running || run.budget - run.spent > 0.5;
@@ -911,6 +983,7 @@ function render() {
   const swatch = (color, text) => { const i = h("i"); i.style.setProperty("--c", color); return h("span", {}, i, text); };
   const ramp = h("span", { className: "ramp" }, ...[0, 1, 2, 3, 4].map((s) => { const i = h("i"); i.style.setProperty("--c", `var(--s${s})`); return i; }));
   $("legend").replaceChildren(h("span", {}, "Poor", ramp, money ? "Best possible deal" : "Best score"), swatch("var(--you)", "You stepped in"), h("span", {}, "Solid dot: you. Hollow dot: them."));
+  $("legend").hidden = !run.nodes.length;
   renderTree();
   if (!state.reply) renderScript();
   renderBook();
@@ -918,7 +991,8 @@ function render() {
 
 /** The demo warning belongs to demo rehearsals, and to the form when a demo is all there is. */
 function showNote() {
-  $("demo-note").hidden = !(state.run ? state.run.demo : state.config?.demo);
+  const run = state.run;
+  $("demo-note").hidden = !(run ? run.demo && !(run.practice && run.can_ask) : state.config?.demo);
 }
 
 async function configure() {
@@ -927,6 +1001,7 @@ async function configure() {
     $("budget-field").hidden = !state.config.model;
     if ($("who-field").hidden && state.config.claude) $("form").rounds.value = "0";
     $("who-field").hidden = !state.config.claude;
+    $("kept").textContent = { account: "Kept privately in your Claude account, so they are on your other devices too.", browser: "Kept only in this browser, which may forget them when it closes." }[state.config.kept] ?? "";
     showNote();
     showUsage();
   } catch (e) { complain(e); }
@@ -934,6 +1009,12 @@ async function configure() {
 
 addEventListener("hashchange", () => { scrollTo(0, 0); route(); });
 addEventListener("config", configure);
+addEventListener("rehearsals", async () => {  // some arrived from the person's Claude account, or left it
+  await configure();
+  if (!location.hash.slice(1)) return listPast();
+  if (!state.run) return route();
+  if (state.run.status !== "running") reload().catch(() => {});
+});
 (async () => {
   showMoney();
   await configure();

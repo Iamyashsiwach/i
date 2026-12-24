@@ -4,8 +4,8 @@ Practice a hard conversation before you have it for real.
 
 You describe the situation, such as asking for a raise. AI plays the other person, another AI plays you,
 and they have that talk up to 36 times with different approaches. You see which ones worked, which ones
-backfired, and you can step in at any point and try your own words, then ask how you did. At the end you get a
-one-page playbook.
+backfired, and you can step in at any point and try your own words, ask for a line if you are stuck, then ask how you
+did. At the end you get a one-page playbook.
 
 ![The conversation tree, with one talk opened on the right](docs/screenshot.png)
 
@@ -47,7 +47,11 @@ that declares the `sample` capability, Claude plays the talks, writes the playbo
 That uses the Claude plan of whoever has the page open. To keep it to about 11 messages for 12 talks (27 for 36), many
 talks share one message and each talk is shorter than in the full app. This mode has only been tested with stand-in answers.
 
-**Voice.** You can have any talk, or just the replies in your own practice, read aloud. This uses the browser's own voice if it
+The page saves rehearsals in the browser, and some browsers forget those when they close. If the artifact also declares the
+`db` and `user` capabilities, rehearsals are kept in a part of the artifact's database that only the signed-in person can read,
+and show up on their other devices. If you change the same rehearsal on two devices at once, the last one to save wins.
+
+**Voice.** You can have any talk, the playbook, or just the replies in your own practice, read aloud. This uses the browser's own voice if it
 has one. On a phone, the microphone key on the keyboard lets you speak your lines. A Claude artifact that also declares
 the `tts` and `dictation` capabilities uses Claude's voices and gets a Speak button, in the browsers and apps that offer them.
 This has only been tested with stand-ins, not a real voice or microphone.
@@ -60,8 +64,8 @@ device. The words still go to Claude, if Claude is playing. To add it, fetch the
     uv run python phone/build.py phone-page/index.html
 
 It needs `https` or `localhost`. As a Claude artifact it also needs the `microphone` capability. It understands English only. In a
-small test with computer voices it got about nine words in ten right, and it is weakest on very short phrases. It hasn't been
-tried with a real person, or in Safari.
+small test with computer voices it got about nine words in ten right, and it is weakest on very short phrases. Real use so
+far is one short try on a phone.
 
 ## How it works
 

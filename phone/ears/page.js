@@ -6,6 +6,7 @@ const Ears = (() => {
   const ELSEWHERE = "Pages can't use the microphone inside the Claude app. Copy this page's link, paste it into Safari or Chrome, and sign in to Claude there.";
   let hearing = null;  // the turn being listened to: { now, done, fail, timer }
   let turn = 0;
+  const OFF = "The microphone was turned off, so the call ended.";
 
   function load() {
     loading ??= new Promise((done, fail) => {
@@ -55,7 +56,8 @@ const Ears = (() => {
     }
     if (context !== mine) return sound.getTracks().forEach((x) => x.stop());  // hung up while being asked
     stream = sound;
-    stream.getTracks()[0].onended = () => hearing?.fail(new Error("The microphone was turned off, so the call ended."));
+    stream.getTracks()[0].onended = () => hearing?.fail(new Error(OFF));
+    mine.onstatechange = () => { if (context === mine && mine.state !== "running") mine.resume().catch(() => {}); };  // another app's sound can pause it
     await mine.audioWorklet.addModule("ears/mic.js");
     if (context !== mine) return;
     const mic = new AudioWorkletNode(mine, "mic");
@@ -71,8 +73,11 @@ const Ears = (() => {
    * What the person says next, up to the pause that ends it. "" if there was a voice but no words, null if the call is closed.
    * `now(text, talking)` follows along.
    */
-  function hear(now) {
-    context?.resume().catch(() => {});  // a phone may have paused it
+  async function hear(now) {
+    await load();  // again, if it stopped working since the last turn
+    if (!stream) return null;
+    if (stream.getTracks()[0].readyState === "ended") throw new Error(OFF);  // it may have gone while nobody was listening
+    context.resume().catch(() => {});  // a phone may have paused it
     worker.postMessage({ fresh: ++turn });
     return new Promise((done, fail) => {
       hearing = { now, done, fail };
@@ -82,6 +87,9 @@ const Ears = (() => {
       hearing = null;
     });
   }
+
+  /** Ends the turn being listened to as if this had been said. */
+  const say = (text) => hearing?.done(text);
 
   /** Lets go of the microphone. The model stays loaded for the next call. */
   function close() {
@@ -123,7 +131,7 @@ const Ears = (() => {
   }
 
   return {
-    wake, open, hear, close, digits,
+    wake, open, hear, say, close, digits,
     /** How loud it is right now, from 0 to 1, so that the page can show that it hears you. */
     get level() {
       if (!meter) return 0;

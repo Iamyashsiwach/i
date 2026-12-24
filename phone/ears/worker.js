@@ -5,6 +5,8 @@ import * as ort from "./ort.wasm.min.mjs";
 const MS = 32;          // one frame
 const PHRASE = 400;     // a pause this long, and the phrase is written down
 const TURN = 1500;      // a pause this long, and you have finished. Longer is more patient, shorter is quicker
+const UNFINISHED = 3000;  // the same, after words that nobody ends on
+const MORE = /\b(and|but|because|or|if|when|the|an?|my|your|our|to|is|was|um+|uh+|er+|erm|hm+)\W*$/i;
 const LONGEST = 20000;  // of one phrase, for someone who never pauses
 const SHORTEST = 130;   // of voice in a phrase. Less is a cough or a click
 const WORDY = 400;      // of voice that gave no words. More, and it is worth asking again
@@ -113,7 +115,7 @@ async function hear(frame) {
     ear.said = `${ear.said} ${text}`.trim();
     tell({ heard: ear.said });
   }
-  if (!ear.talking && ear.quiet >= TURN && (ear.said || ear.lost >= WORDY)) {
+  if (!ear.talking && ear.quiet >= (MORE.test(ear.said) ? UNFINISHED : TURN) && (ear.said || ear.lost >= WORDY)) {
     tell({ said: ear.said });
     ear.said = "";
     ear.lost = 0;

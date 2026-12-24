@@ -39,11 +39,17 @@ def test_whole_journey(web):
     assert view["status"] == "done" and view["playbook"] and view["people"][0]["secret"]["pressure"]
     assert web.get("/api/runs").json()[0] | {"created": 0} == {"id": run, "goal": "A 20% raise", "status": "done", "demo": 1, "created": 0}
 
+    by = {n["id"]: n for n in view["nodes"]}
+    assert all(n["offer"] >= by[n["parent"]]["offer"] for n in view["nodes"] if n["speaker"] == "you" and n["parent"]), "asked for less than was offered"
     node = next(n for n in view["nodes"] if n["speaker"] == "them" and n["status"] == "open")
     said = web.post(f"/api/runs/{run}/say", json={"person": node["person"], "parent": node["id"], "text": "Tell me more."})
     assert said.status_code == 200 and [n["speaker"] for n in said.json()] == ["you", "them"]
     blank = web.post(f"/api/runs/{run}/say", json={"person": 0, "parent": None, "text": " "})
     assert blank.status_code == 409 and blank.json()["detail"] == "Type something to say first."
+
+    hint = lambda parent: web.post(f"/api/runs/{run}/hint", json={"person": node["person"], "parent": parent})
+    assert hint(None).json()["say"] in [o["say"] for o in view["openings"]]
+    assert hint(node["id"]).json()["say"] and hint(said.json()[0]["id"]).status_code == 409
 
     assert web.post(f"/api/runs/{run}/raise-limit").json() == {"budget": 6.0}
 

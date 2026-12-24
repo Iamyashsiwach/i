@@ -23,7 +23,7 @@
       <p class="lede">Practice it on simulated versions of the other person, and see what works before you say it for real.</p>
       <div id="talk" hidden>
         <button type="button" class="button big talk-now" id="talk-now"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>Talk hands-free now</button>
-        <p class="hint">Tap once, then just talk, like a phone call. It uses the raise example unless you fill in your own below. The first time downloads about 52 MB.</p>
+        <p class="hint">Tap once, then just talk, like a phone call. <span id="topic"></span> The first time downloads about 52 MB.</p>
         <p class="blocked" hidden></p>
       </div>
     </div>
@@ -39,6 +39,7 @@
   <section id="past-box" hidden>
     <h2>Your rehearsals</h2>
     <ul class="group" id="past"></ul>
+    <p class="hint" id="kept"></p>
   </section>
   <section>
     <h2>Set up your own</h2>
@@ -97,6 +98,7 @@
       <button type="button" class="button" id="read-book" hidden>Read your playbook</button>
       <button type="button" class="button" id="continue" hidden>Continue</button>
       <button type="button" class="button quiet" id="stop">Stop</button>
+      <button type="button" class="button quiet" id="again" hidden></button>
       <button type="button" class="button quiet" id="more-money" hidden>Raise the limit by $1</button>
     </div>
   </div>

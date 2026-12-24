@@ -341,12 +341,9 @@ class Engine:
 
     # --- stepping in and the scorecard ---------------------------------------------------------
 
-    async def say(self, run: str, person: int, parent: int | None, text: str) -> tuple[dict, dict]:
-        text = text.strip()
-        if not text:
-            raise Refused("Type something to say first.")
-        people = self.store.people(run)
-        if not 0 <= person < len(people):
+    def _talk_at(self, run: str, person: int, parent: int | None) -> list[dict]:
+        """The talk up to the message being answered, or nothing for an opening line."""
+        if not 0 <= person < len(self.store.people(run)):
             raise Refused("That person isn't part of this rehearsal.")
         talk = self.store.path(parent) if parent is not None else []
         if parent is not None:
@@ -356,9 +353,26 @@ class Engine:
                 raise Refused("That conversation is over. Pick an earlier message to try something else.")
             if talk[-1]["speaker"] != "them":
                 raise Refused("You can only answer something the other person said.")
+        return talk
+
+    async def hint(self, run: str, person: int, parent: int | None) -> dict:
+        """A line to try next, for someone who is stuck. It goes on what the coach would know, never on secrets."""
+        talk = self._talk_at(run, person, parent)
+        _, agents, budget, s = self._context(run)
+        if talk:
+            return {"say": (await agents.coach(budget, s, talk, None)).say}
+        if openings := self.results(run)["openings"]:
+            return {"say": max(openings, key=lambda o: o["average"] or 0)["say"]}
+        return {"say": (await agents.openings(budget, s, 1))[0].say}
+
+    async def say(self, run: str, person: int, parent: int | None, text: str) -> tuple[dict, dict]:
+        text = text.strip()
+        if not text:
+            raise Refused("Type something to say first.")
+        talk = self._talk_at(run, person, parent)
         _, agents, budget, s = self._context(run)
         mine = {"tactic": "You", "say": text, "offer": None}
-        turn = await self._their_turn(agents, budget, s, people[person], [*talk, {**mine, "speaker": "you"}])
+        turn = await self._their_turn(agents, budget, s, self.store.people(run)[person], [*talk, {**mine, "speaker": "you"}])
         if turn.get("status") == "void":
             raise Refused("The simulated person gave an answer that broke its own rules. Send that again.")
         if not self.store.run(run):

@@ -59,11 +59,12 @@ class DemoAgents:
         await self._pause()
         turn = sum(n["speaker"] == "you" for n in talk)
         offer = next((n["offer"] for n in reversed(talk) if n["speaker"] == "them" and n["offer"] is not None), None)
-        if offer is not None and turn >= 4:
+        rng = random.Random("".join(n["say"] for n in talk) + str(playbook))
+        line = self._line(s, rng.choice(list(LINES)), max(0.4, 1 - 0.12 * turn))
+        # Nobody asks for less than they have just been offered.
+        if offer is not None and (turn >= 4 or (offer - line.offer) * (s.money.target - s.money.today) >= 0):
             return Move(tactic="Take the deal", say=f"{s.money.show(offer)} works for me. Thank you.",
                         offer=offer, action="accept")
-        rng = random.Random("".join(n["say"] for n in talk) + str(playbook))
-        line = self._line(s, rng.choice(list(LINES)), 1 - 0.12 * turn)
         return Move(**line.model_dump(), action="talk")
 
     async def reply(self, budget, s, person, talk, note) -> Move:
@@ -82,7 +83,7 @@ class DemoAgents:
         asked = yours[-1]["offer"]
         up = 1 if s.money.target > s.money.today else -1
         if asked is None:
-            typed = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", yours[-1]["say"].replace(",", ""))]
+            typed = _numbers(yours[-1]["say"], s.money.unit)
             # A number on the wrong side of today, such as a year, isn't what they are asking for.
             asked = next((x for x in reversed(typed) if (x - s.money.today) * up > 0), None)
         if asked is not None and (can_do - asked) * up >= 0:
@@ -121,6 +122,15 @@ class DemoAgents:
     async def check(self, budget, s, lines) -> Check:
         await self._pause()
         return Check(problems=[])
+
+
+def _numbers(text: str, unit: str) -> list[float]:
+    """The numbers in a line. If any come with the unit, only those: "2%, after 5 years here" asks for 2."""
+    u = re.escape(unit)
+    spoken = {"%": "|per ?cent", "$": "|dollars?", "€": "|euros?", "£": "|pounds?", "₹": "|rupees?"}.get(unit, "")
+    found = re.findall(rf"({u}\s*)?(\d+(?:\.\d+)?)(\s*(?:{u}{spoken}))?", text.replace(",", ""), re.IGNORECASE)
+    sure = [x for x in found if x[0] or x[2]]
+    return [float(x[1]) for x in sure or found]
 
 
 def _step(s: Situation, end: float, share: float) -> float:

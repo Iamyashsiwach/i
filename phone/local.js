@@ -3,7 +3,7 @@
 // It answers the same /api calls as server.py. If the page is opened inside Claude, Claude plays the
 // talks (prompts.js). Otherwise it uses the canned rules of demo.py.
 {
-  const HUMAN = -1, PEOPLE = 3, OPENINGS = 4, SPLITS = 2, AT_ONCE = 6, KEEP = 10;
+  const HUMAN = -1, PEOPLE = 3, OPENINGS = 4, SPLITS = 2, AT_ONCE = 6, KEEP = 30;
   const exchanges = (run) => (run.ai ? 4 : 6);  // shorter with Claude, so a rehearsal takes fewer messages
   const PACE = globalThis.PACE ?? 350, KEY = "conversation-multiverse";
   const LINES = {
@@ -22,9 +22,21 @@
   class Refused extends Error { constructor(message, status = 409) { super(message); this.status = status; } }
   const STOPPED = Symbol();
 
+  let account = null;  // where rehearsals are kept in the person's Claude account, once it has answered (see the end of this file)
+  let asked = false;   // whether it is known if there is such a place
+  const gone = new Set(), writing = new Map();  // deleted here; being written there, and whether it changed meanwhile
+
   let runs = [];
   try { runs = JSON.parse(localStorage.getItem(KEY)) ?? []; } catch { /* storage is off: keep runs in memory */ }
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(runs)); } catch { /* same */ } };
+  /** Keeps everything in this browser and, if one rehearsal is given, that one in the person's Claude account too. */
+  function save(run) {
+    if (run) run.saved = Date.now();
+    let n = runs.length;
+    do {
+      try { localStorage.setItem(KEY, JSON.stringify(runs.slice(0, n))); break; } catch { n >>= 1; /* full: the newest half matters most. Or off */ }
+    } while (n);
+    if (run) store(run);
+  }
 
   const pick = (list) => list[Math.floor(Math.random() * list.length)];
   const shuffled = (list) => list.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
@@ -60,9 +72,17 @@
   function yourTurn(run, person, talk) {
     const turn = talk.filter((n) => n.speaker === "you").length;
     const offer = talk.findLast((n) => n.speaker === "them" && n.offer !== null)?.offer ?? null;
-    if (offer === null || turn < 4) return line(run, pick(TACTICS), 1 - 0.12 * turn);
+    const next = line(run, pick(TACTICS), Math.max(0.4, 1 - 0.12 * turn));
+    if (offer === null || (turn < 4 && (offer - next.offer) * up(run.situation.money) < 0)) return next;  // nobody asks for less than they have just been offered
     const say = `${amount(offer, run.situation.money.unit)} works for me. Thank you.`;
     return { tactic: "Take the deal", say, offer, status: "agreed", ...score(run, person, talk, { value: offer }) };
+  }
+
+  /** The numbers in a line. If any come with the unit, only those: "2%, after 5 years here" asks for 2. */
+  function numbersIn(text, unit) {
+    const u = unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), spoken = { "%": "|per ?cent", $: "|dollars?", "€": "|euros?", "£": "|pounds?", "₹": "|rupees?" }[unit] ?? "";
+    const all = [...text.replaceAll(",", "").matchAll(new RegExp(`(${u}\\s*)?(\\d+(?:\\.\\d+)?)(\\s*(?:${u}${spoken}))?`, "gi"))], sure = all.filter((x) => x[1] || x[3]);
+    return (sure.length ? sure : all).map((x) => Number(x[2]));
   }
 
   function theirTurn(run, person, talk) {
@@ -78,8 +98,7 @@
     }
     const canDo = partWay(m, person.lim, Math.min(1, warmth)), last = yours.at(-1);
     // A number on the wrong side of today, such as a year, isn't what you are asking for.
-    const typed = (last.say.replaceAll(",", "").match(/\d+(\.\d+)?/g) ?? []).map(Number);
-    const asked = last.offer ?? typed.findLast((x) => (x - m.today) * up(m) > 0) ?? null;
+    const asked = last.offer ?? numbersIn(last.say, m.unit).findLast((x) => (x - m.today) * up(m) > 0) ?? null;
     if (asked !== null && (canDo - asked) * up(m) >= 0) return end("Agrees", `${amount(asked, m.unit)}? Yes, I can do that.`, "agreed", asked);
     return { tactic: "Counters", say: `That's more than I can do. I could look at ${amount(canDo, m.unit)}.`, offer: canDo };
   }
@@ -173,7 +192,21 @@
     const said = { worked: words(f?.worked), change: words(f?.change), say: words(f?.say) };
     if (!said.worked || !said.change || !said.say) throw new Refused("Claude's answer didn't come through. Try again.", 502);
     const at = talk[f.turn]?.speaker === "you" ? talk[f.turn] : talk.findLast((n) => n.speaker === "you");
-    return { ...said, node: at.id };
+    talk.at(-1).feedback = { ...said, node: at.id };
+    save(run);
+    return talk.at(-1).feedback;
+  }
+
+  /** A line to try next, for someone who is stuck. It goes on what the coach would know, never on secrets. */
+  async function hint(run, { person, parent }) {
+    const talk = talkAt(run, person, parent), s = run.situation;
+    const best = run.playbook?.opening.say ?? openings(run).sort((a, b) => b.average - a.average)[0]?.say;
+    if (!talk.length && best) return { say: best };
+    if (!await claudeReady) return { say: yourTurn(run, run.people[person], talk).say };
+    const found = list(await ask(talk.length ? PROMPTS.coach(s, [{ id: 1, talk, left: 3, note: "" }]) : PROMPTS.openings(s, 1), "try again"));
+    const say = words(found[0]?.say);
+    if (!say) throw new Refused("Claude's answer didn't come through. Try again.", 502);
+    return { say };
   }
 
   // --- a rehearsal played by Claude: the same steps as engine.py, many talks per request ------------
@@ -183,6 +216,7 @@
   const MESSAGES = { number: [11, 19, 27], none: [12, 21, 30] };
 
   async function step(run, doing, text) {
+    save(run);  // every message costs something, so what the last one brought is safe before the next
     run.doing = doing;
     run.calls = (run.calls ?? 0) + 1;
     let answer;
@@ -317,6 +351,8 @@
     for (let n = run.nodes[id - 1]; n; n = run.nodes[n.parent - 1]) talk.unshift(n);
     return talk;
   };
+  /** How many times the person has had a go themselves. */
+  const tries = (run) => run.nodes.filter((n) => n.round === HUMAN && n.speaker === "you" && run.nodes[n.parent - 1]?.round !== HUMAN).length;
   const endOf = (run, node) => {
     for (let next = node; next; next = run.nodes.find((k) => k.parent === node.id && k.round === node.round)) node = next;
     return node;
@@ -382,13 +418,15 @@
     };
   }
 
+  function castDemo(run) {
+    const m = run.situation.money, furthest = m ? limits(m, PEOPLE) : [];
+    run.people = CAST.map(([name, moved_by, put_off_by, pressure], idx) =>
+      ({ idx, name, lim: furthest[idx] ?? null, secret: { mood: "Polite, a little guarded.", pressure, moved_by, put_off_by } }));
+  }
+
   async function playDemo(run) {
     await pause(run);
-    if (!run.people.length) {
-      const m = run.situation.money, furthest = m ? limits(m, PEOPLE) : [];
-      run.people = CAST.map(([name, moved_by, put_off_by, pressure], idx) =>
-        ({ idx, name, lim: furthest[idx] ?? null, secret: { mood: "Polite, a little guarded.", pressure, moved_by, put_off_by } }));
-    }
+    if (!run.people.length) castDemo(run);
     if (!run.nodes.length) for (const p of run.people) for (const t of TACTICS) add(run, p.idx, null, "you", 0, line(run, t));
     await playAll(run);
     for (let round = 1; round <= run.rounds; round++) {
@@ -420,10 +458,10 @@
       }
     }
     run.doing = null;
-    save();
+    save(run);
   }
 
-  function view(run) {
+  function view({ saved, kept, ...run }) {
     const over = run.status !== "running", mainNodes = run.nodes.filter((n) => n.round >= 0);
     const splits = mainNodes.filter((n) => n.before !== null).map((n) => [n.before, endOf(run, n).score]).filter(([, after]) => after !== null);
     return structuredClone({
@@ -448,23 +486,42 @@
     if (!situation.you || !situation.them || !situation.goal) throw new Refused("Fill in who you are, who you're talking to and what you want.", 422);
     if (m && !(m.unit && Number.isFinite(m.today) && Number.isFinite(m.target))) throw new Refused("Fill in the unit, where it is today and your target.", 422);
     if (m && m.today === m.target) throw new Refused("Your target must be different from where you are today.", 422);
+    if (body.practice) {  // straight to talking yourself. Another go at the same thing belongs with the earlier ones
+      const same = runs.find((r) => r.people.length && r.status !== "running" && JSON.stringify(r.situation) === JSON.stringify(situation));
+      if (same) return { id: same.id };
+    }
     const id = "r" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
-    const run = { id, ai: Boolean(body.ai), situation, rounds: body.rounds, status: "running", error: null, playbook: null, people: [], nodes: [] };
+    const run = { id, ai: Boolean(body.ai), practice: Boolean(body.practice), situation, rounds: body.practice ? 0 : body.rounds, status: "running", error: null, playbook: null, people: [], nodes: [] };
     if (run.ai) onlyOne();
-    runs = [run, ...runs].filter((r, i) => i < KEEP || r.status === "running");
-    save();
-    drive(run);
+    runs = [run, ...runs];
+    // The oldest go first, but one that Claude played only when nothing else is left.
+    const idle = runs.filter((r) => r.status !== "running").sort((a, b) => a.ai - b.ai || (a.id < b.id ? -1 : 1));
+    for (const old of idle.slice(0, Math.max(0, runs.length - KEEP))) remove(old).catch(() => {});
+    if (run.practice) {
+      castDemo(run);
+      run.status = "done";
+      save(run);
+    } else {
+      save();
+      drive(run);
+    }
     return { id };
   }
 
-  async function say(run, { person, parent, text }) {
-    text = text.trim();
-    if (!text) throw new Refused("Type something to say first.");
+  /** The talk up to the message being answered, or nothing for an opening line. */
+  function talkAt(run, person, parent) {
     if (!run.people[person]) throw new Refused("That person isn't part of this rehearsal.");
     const talk = parent === null ? [] : path(run, parent), last = talk.at(-1);
     if (parent !== null && last?.person !== person) throw new Refused("That message isn't part of this conversation.");
     if (last && last.status !== "open") throw new Refused("That conversation is over. Pick an earlier message to try something else.");
     if (last && last.speaker !== "them") throw new Refused("You can only answer something the other person said.");
+    return talk;
+  }
+
+  async function say(run, { person, parent, text }) {
+    text = text.trim();
+    if (!text) throw new Refused("Type something to say first.");
+    const talk = talkAt(run, person, parent);
     const mine = { tactic: "You", say: text, offer: null };
     const all = [...talk, { ...mine, speaker: "you" }];
     let turn = await claudeReply(run, run.people[person], all);
@@ -477,15 +534,18 @@
   }
 
   async function answer(route, body) {
-    if (route === "/config") return { demo: !hasClaude, model: null, claude: hasClaude, messages: MESSAGES };
-    if (route === "/runs") return body ? create(body) : runs.map((r) => ({ id: r.id, goal: r.situation.goal }));
-    const [, , id, action] = route.split("/"), run = runs.find((r) => r.id === id);
-    if (!run) throw new Refused("That rehearsal isn't saved on this device.", 404);
+    if (route === "/config") return { demo: !hasClaude, model: null, claude: hasClaude, messages: MESSAGES, kept: account ? "account" : asked ? "browser" : null };
+    if (route === "/runs") return body ? create(body) : runs.map((r) => ({ id: r.id, goal: r.situation.goal, status: r.status, demo: !r.ai, practice: Boolean(r.practice), tries: tries(r), created: new Date(parseInt(r.id.slice(1, 9), 36)).toISOString() }));
+    const [, , id, action] = route.split("/");
+    if (!runs.some((r) => r.id === id)) await Promise.race([connected, new Promise((r) => setTimeout(r, 8000))]);  // it may still be on its way
+    const run = runs.find((r) => r.id === id);
+    if (!run) throw new Refused("That rehearsal isn't here any more.", 404);
     if (!action) {
       if (run.status === "running") save();
       return view(run);
     }
     if (action === "feedback") return feedback(run, body);
+    if (action === "hint") return hint(run, body);
     let result = {};
     if (action === "say") result = await say(run, body);
     if ((action === "stop" || action === "delete") && run.status === "running") {
@@ -500,8 +560,8 @@
         drive(run);
       }
     }
-    if (action === "delete") runs = runs.filter((r) => r !== run);
-    save();
+    if (action === "delete") await remove(run);
+    else save(run);
     return result;
   }
 
@@ -518,10 +578,81 @@
     return new Response(JSON.stringify(result), { status });
   };
 
-  for (const run of runs) {
-    if (run.status !== "running") continue;
-    // Claude is only ever asked after a tap, so a rehearsal it was playing waits for one.
-    if (run.ai) Object.assign(run, { status: "failed", doing: null, error: "Paused, because the page was closed. Tap Continue to go on." });
-    else drive(run);
+  /** Claude is only ever asked after a tap, so a rehearsal it was playing when the page closed waits for one. */
+  function rest(run) {
+    run.saved ??= 0;
+    if (run.ai && run.status === "running") Object.assign(run, { status: "failed", doing: null, error: "Paused, because the page was closed. Tap Continue to go on." });
+    return run;
+  }
+  for (const run of runs) if (rest(run).status === "running") drive(run);
+
+  // --- the person's Claude account --------------------------------------------------------------------
+
+  // A browser may forget what a page saved: an iPhone does so when Safari closes. Inside Claude, rehearsals are also kept in a part
+  // of the page's own database that nobody else can read. `saved` says which copy is newer. `kept` marks one that is in the account,
+  // so if it is missing there, it was deleted on another device.
+  // ponytail: the last device to save a rehearsal wins. Merge talk by talk if someone ever practices on two at the same time.
+  const use = (name) => Promise.resolve(globalThis.claude?.use?.(name)).catch(() => null);
+  const connected = (async () => {
+    const [db, user] = await Promise.all([use("db"), use("user")]), me = await user?.id?.();
+    if (!me || !db?.collection) return without();
+    const mine = db.collection(`data/users/${me}`);
+    await new Promise((done) => mine.onSnapshot((there) => {
+      const first = !account && !there.metadata.fromCache;
+      if (first) [account, asked] = [mine, true];
+      if (merge(there, first) || first) show();
+      done();
+    }, (e) => { without(e?.code); done(); }));
+  })().catch(without);
+  const show = () => globalThis.dispatchEvent?.(new Event("rehearsals"));  // app.js draws them again
+  function without(why) {
+    if (why) console.warn("Account:", why);
+    [account, asked] = [null, true];
+    show();
+  }
+
+  /** Takes in what the account holds, and says if that changed anything here. The first time, it also brings the account up to date. */
+  function merge({ docs, metadata }, first) {
+    const versions = () => JSON.stringify(runs.map((r) => [r.id, r.saved])), before = versions(), there = new Map(docs.map((x) => [x.id, x.data()]));
+    for (const { id, metadata: { hasPendingWrites } } of docs) {
+      if (hasPendingWrites) continue;  // on its way from here. If it doesn't arrive, this is the only copy
+      const at = runs.findIndex((r) => r.id === id), ours = runs[at], theirs = there.get(id);
+      if (gone.has(id)) { account?.doc(id).delete().catch(() => {}); continue; }
+      if (ours) ours.kept = true;
+      if (ours && (ours.status === "running" || ours.saved >= theirs.saved)) continue;
+      const run = rest({ ...structuredClone(theirs), kept: true });
+      if (ours) runs[at] = run; else runs.push(run);
+    }
+    if (!metadata.fromCache) runs = runs.filter((r) => !r.kept || there.has(r.id) || r.status === "running");
+    runs.sort((a, b) => (a.id < b.id ? 1 : -1));
+    if (first) for (const run of runs) if (!run.kept || run.saved > there.get(run.id)?.saved) store(run);
+    save();
+    return before !== versions();
+  }
+
+  /** Writes one rehearsal to the account: one write at a time, and once more if it changed meanwhile. */
+  async function store(run) {
+    if (!account || gone.has(run.id) || (run.status === "running" && !run.ai)) return;  // a demo that is still playing changes too fast, and costs nothing
+    if (writing.has(run.id)) return void writing.set(run.id, true);
+    try {
+      do {
+        writing.set(run.id, false);
+        const { kept, ...body } = JSON.parse(JSON.stringify(run));
+        await account.doc(run.id).set(body);
+        run.kept = true;
+      } while (writing.get(run.id) && account);
+      save();
+    } catch (e) { console.warn("Account:", e?.code); /* it is still in this browser, and goes along the next time it changes or the page opens */ }
+    writing.delete(run.id);
+    if (gone.has(run.id)) account?.doc(run.id).delete().catch(() => {});
+  }
+
+  async function remove(run) {
+    if (run.kept) {
+      try { await account.doc(run.id).delete(); } catch { throw new Refused("It couldn't be deleted from your Claude account. Check your connection, then try again.", 502); }
+    }
+    gone.add(run.id);
+    runs = runs.filter((r) => r.id !== run.id);
+    save();
   }
 }

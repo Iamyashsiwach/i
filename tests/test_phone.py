@@ -36,6 +36,8 @@ const over = (v) => v.status !== "running";
       assert(n.score >= 0 && n.score <= 1);
       if (money && n.status === "agreed") assert((n.value - v.people[n.person].lim) * Math.sign(money.target - money.today) <= 1e-9, "past the hidden limit");
     }
+    const by = Object.fromEntries(v.nodes.map((n) => [n.id, n]));
+    for (const n of v.nodes) if (money && n.speaker === "you" && by[n.parent]) assert((n.offer - by[n.parent].offer) * Math.sign(money.target - money.today) >= 0, `asked for ${n.offer} after being offered ${by[n.parent].offer}`);
     const over_ = v.nodes.find((n) => n.status === "agreed");
     assert.equal((await api(`/runs/${id}/say`, { person: over_.person, parent: over_.id, text: "Hi" })).status, 409);
     const [mine, theirs] = (await api(`/runs/${id}/say`, { person: 0, parent: null, text: "Hello, could we talk?" })).data;
@@ -100,7 +102,7 @@ const over = (v) => v.status !== "running";
   const count = asked.length;
   [, them] = (await talkTo("Hi")).data;
   assert(them.say && !them.ai && asked.length === count);
-  console.log("ok");
+  console.log("ok"); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
 """
 
@@ -208,7 +210,122 @@ const start = async (api, body = plan) => (await api("/runs", body)).data.id;
   const said = (await api(`/runs/${id}/feedback`, { node: theirs.id })).data; assert(said.worked && said.node === mine.id);
   assert.equal((await api(`/runs/${id}/feedback`, { node: 1 })).status, 409);
   await api(`/runs/${id}/delete`, {}); assert.equal((await api("/runs/" + id)).status, 404); assert(!saved["conversation-multiverse"].includes(id));
-  console.log("ok");
+  console.log("ok"); process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+ACCOUNT_CHECK = CHECK.split("const saved = {};")[0] + r"""
+// The person's Claude account: one store, seen by several devices. It answers late, and can fail.
+const account = () => {
+  const docs = new Map(), seen = new Set(), a = { docs, down: false, writes: 0, snapshots: true };
+  const snap = (extra = [], fromCache = false) => ({ metadata: { fromCache }, docs: [...docs, ...extra].map(([id, x]) => ({ id, exists: true, data: () => x, metadata: { hasPendingWrites: extra.some(([y]) => y === id) } })) });
+  a.tell = (...x) => { for (const f of seen) f(snap(...x)); };
+  const write = async (id, change) => {
+    a.writes++;
+    if (!a.down) change(); else a.tell([[id, {}]]);  // a page sees its own write at once, before it is known to have arrived
+    await tick();
+    if (a.down) { a.tell(); throw { code: "unavailable" }; }
+    a.tell();
+  };
+  const collection = (path) => (assert.equal(path, "data/users/me"), {
+    onSnapshot: (f) => { if (a.cached) f(snap([], true)); if (a.snapshots) setTimeout(() => { seen.add(f); f(snap()); }, 5); },
+    doc: (id) => ({ set: (x) => { assert(!("kept" in x)); return write(id, () => docs.set(id, structuredClone(x))); }, delete: () => write(id, () => docs.delete(id)) }),
+  });
+  a.claude = { use: async (name) => ({ db: { collection }, user: { id: async () => "me" } })[name] ?? null };
+  return a;
+};
+const tick = (ms = 3) => new Promise((r) => setTimeout(r, ms));
+const device = (saved, claude) => {
+  const c = vm.createContext({ PACE: 0, claude, setTimeout, console: { ...console, warn: () => {} }, structuredClone, Response, AbortController, Event: class { constructor(type) { this.type = type; } }, told: [], fetch: () => assert.fail("went online"),
+    amount: (x, unit) => x + unit, localStorage: { getItem: (k) => saved[k] ?? null, setItem: (k, v) => { if (v.length > (saved.room ?? Infinity)) throw new Error("full"); saved[k] = v; } } });
+  c.dispatchEvent = (e) => c.told.push(e.type);
+  for (const f of files) vm.runInContext(f, c);
+  const api = async (path, body) => { const r = await c.fetch("/api" + path, body && { body: JSON.stringify(body) }); return { status: r.status, data: await r.json() }; };
+  return Object.assign(api, { told: c.told, ids: async () => (await api("/runs")).data.map((r) => r.id), kept: async () => (await api("/config")).data.kept });
+};
+const finish = async (api, id) => { while ((await api("/runs/" + id)).data.status === "running") await tick(1); await tick(10); };
+const base = { you: "me", them: "you", goal: "more", facts: [], rounds: 0, money: { unit: "%", today: 0, target: 20 } };
+const start = async (api, body = {}) => (await api("/runs", { ...base, ...body })).data.id;
+(async () => {
+  // Kept in the account, so another device, or this one after it forgot everything, has it too.
+  const a = account(), phone = {}, laptop = {};
+  let api = device(phone, a.claude);
+  assert.equal(await api.kept(), null, "said where before it knew");
+  const id = await start(api); await finish(api, id);
+  assert.equal(await api.kept(), "account"); assert(api.told.includes("rehearsals")); assert.equal(a.docs.get(id).status, "done");
+  let other = device(laptop, a.claude);
+  assert.equal((await other("/runs/" + id)).data.status, "done", "it should wait for the account before giving up");
+  const [, theirs] = (await other(`/runs/${id}/say`, { person: 0, parent: null, text: "Could we do 1%?" })).data; await tick(10);
+  assert.equal((await api("/runs/" + id)).data.nodes.at(-1).say, theirs.say, "the first device should follow");
+  assert.equal((await api("/runs")).data[0].tries, 1);
+
+  // Deleted on one, gone on the other, even if that one was closed.
+  const second = await start(api, { goal: "other" }); await finish(api, second); await finish(other, second);
+  assert.equal((await other(`/runs/${id}/delete`, {})).status, 200); await tick(10);
+  assert.deepEqual(await api.ids(), [second]); assert(!a.docs.has(id));
+  const closed = { ...phone }; await other(`/runs/${second}/delete`, {}); await tick(10);
+  api = device(closed, a.claude); await tick(20); assert.deepEqual(await api.ids(), []);
+
+  // The account fails: nothing is lost here, a deletion says so, and it all goes along the next time.
+  a.down = true;
+  const third = await start(api, { goal: "third" }); await finish(api, third); assert.deepEqual(await api.ids(), [third], "a failed save lost the only copy"); assert(!a.docs.has(third));
+  a.down = false; api = device(closed, a.claude); await tick(30); assert(a.docs.has(third)); assert.deepEqual(await api.ids(), [third]);
+  a.down = true; const no = await api(`/runs/${third}/delete`, {}); assert(no.status === 502 && /Claude account/.test(no.data.detail)); assert.deepEqual(await api.ids(), [third]);
+  await api(`/runs/${third}/say`, { person: 0, parent: null, text: "Hi" }); await tick(10); a.down = false;
+  api = device(closed, a.claude); await tick(30); assert.equal(a.docs.get(third).nodes.at(-1).round, -1, "the newer copy here should win");
+  const writes = a.writes; api = device(closed, a.claude); await tick(30); assert.equal(a.writes, writes, "opening the page wrote something that was there already");
+
+  // An old copy from an earlier visit proves nothing.
+  a.docs.delete(third); a.cached = true; a.snapshots = false; api = device(closed, a.claude); await tick(20); assert.deepEqual(await api.ids(), [third]);
+
+  // No account here, or no room left in the browser: it still works.
+  const alone = { room: 60000 }; api = device(alone, undefined); await tick(); assert.equal(await api.kept(), "browser");
+  const many = []; for (let i = 0; i < 6; i++) { many.unshift(await start(api, { goal: "g" + i })); await finish(api, many[0]); }
+  assert.deepEqual(await api.ids(), many); const left = JSON.parse(alone["conversation-multiverse"]).map((r) => r.id); assert(left.length && left.length < 6 && left[0] === many[0], "the newest should be the ones that fit");
+  console.log("ok"); process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+PRACTICE_CHECK = CHECK.split("(async () => {")[0] + r"""
+const rent = { ...base, money: { unit: "$", today: 2000, target: 1700 } }, raise = { ...base, money: { unit: "%", today: 0, target: 20 } };
+const start = async (api, body) => (await api("/runs", body)).data.id, goals = async (api) => (await api("/runs")).data.map((r) => r.goal);
+(async () => {
+  // Practice only: people at once, nothing played, and going again adds to the same one.
+  let api = open(), id = await start(api, { ...raise, practice: true }), v = (await api("/runs/" + id)).data;
+  assert(v.status === "done" && v.practice && v.people.length === 3 && !v.nodes.length && !v.playbook && !v.can_continue);
+  assert.equal(await start(api, { ...raise, practice: true }), id); assert.notEqual(await start(api, { ...rent, practice: true }), id);
+
+  // The other person hears the number you ask for, not every number you mention.
+  const rented = await start(api, { ...rent, practice: true });
+  saved["conversation-multiverse"] = JSON.stringify(JSON.parse(saved["conversation-multiverse"]).map((r) => { r.people[2].lim = r.id === id ? 100 : 1000; return r; })); api = open();
+  const answer = async (text, run = id) => (await api(`/runs/${run}/say`, { person: 2, parent: null, text })).data[1];
+  for (const text of ["Could we do 2%? I have been here 5 years.", "2 percent, because I led 30 projects", "Over 5 years I earned it: 2 %"]) { const t = await answer(text); assert(t.status === "agreed" && t.value === 2, `${text} -> ${t.say}`); }
+  const over_ = await answer("I'd like 90% because I led 3 projects"); assert(over_.status === "open" && over_.offer < 90);
+  assert.equal((await answer("Just 3 please")).value, 3);
+  assert.equal((await answer("$1,990 a month, down from 2000 and not 1700", rented)).value, 1990);
+
+  // A hint is a line of yours, for the start and for later.
+  assert((await api(`/runs/${id}/hint`, { person: 0, parent: null })).data.say.length > 5); assert((await api(`/runs/${id}/hint`, { person: 2, parent: over_.id })).data.say.length > 5);
+  assert.equal((await api(`/runs/${id}/hint`, { person: 7, parent: null })).status, 409); assert.equal((await api(`/runs/${id}/hint`, { person: 0, parent: over_.id })).status, 409);
+
+  // Thirty quick ones don't push out a rehearsal that Claude played.
+  saved["conversation-multiverse"] = JSON.stringify([{ ...(JSON.parse(saved["conversation-multiverse"])[0]), id: "r0000000a1", ai: true, situation: { ...raise, goal: "REAL" } }]); api = open();
+  for (let i = 0; i < 35; i++) await start(api, { ...raise, goal: "quick " + i, practice: true });
+  const left = await goals(api); assert.equal(left.length, 30); assert(left.includes("REAL") && left.includes("quick 34") && !left.includes("quick 3"));
+
+  // With Claude: hints and feedback. Neither may give away what the other person hides, and feedback is still there after a reload.
+  const asked = [], answers = [], sample = { json: async (x) => { asked.push(x); const a = answers.shift(); if (a.code) throw a; return a; } }, claude = { use: async (n) => (n === "sample" ? sample : null) };
+  api = open(1, claude); id = await start(api, { ...raise, goal: "GOAL-TEXT", practice: true }); assert.equal(asked.length, 0);
+  answers.push([{ tactic: "x", say: "Open like this.", offer: null }]); assert.equal((await api(`/runs/${id}/hint`, { person: 0, parent: null })).data.say, "Open like this.");
+  answers.push({ say: "Why?", offer: null, action: "talk" }); const them = (await api(`/runs/${id}/say`, { person: 0, parent: null, text: "More please" })).data[1];
+  answers.push([{ id: "1", tactic: "x", say: "Because I led it.", offer: null, action: "talk" }]); assert.equal((await api(`/runs/${id}/hint`, { person: 0, parent: them.id })).data.say, "Because I led it.");
+  const { secret } = (await api("/runs/" + id)).data.people[0]; assert(asked.at(-1).includes("GOAL-TEXT") && !asked.at(-1).includes(secret.pressure) && !asked[0].includes(secret.pressure), "a hint gave away a secret");
+  answers.push([{ nonsense: 1 }]); assert.equal((await api(`/runs/${id}/hint`, { person: 0, parent: them.id })).status, 502);
+  answers.push({ worked: "Clear.", change: "No reason.", turn: 0, say: "Try this." }); const said = (await api(`/runs/${id}/feedback`, { node: them.id })).data;
+  api = open(1, claude); assert.deepEqual((await api("/runs/" + id)).data.nodes.at(-1).feedback, said);
+  console.log("ok"); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
 """
 
@@ -266,7 +383,7 @@ const lines = [{ you: true, person: 1, say: "Hi" }, { you: false, person: 1, say
     if (error) await assert.rejects(v.listen(b), error); else await v.listen(b);
     assert.equal(v.canListen, stays); assert(!b.readOnly && !v.listening && b.value === "kept");
   }
-  console.log("ok");
+  console.log("ok"); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
 """
 
@@ -295,9 +412,9 @@ fs.writeFileSync(path.join(dir, "ort.wasm.min.mjs"), `
   export const InferenceSession = { create: async (b) => ({ inputNames: [], run: async (x) =>
     b[0] === 1 ? { stateN: 0, output: { data: [Math.max(...x.input.data) > 0 ? 1 : 0] } }
     : b[0] === 2 ? (word = Math.round(x.input_values.data.reduce((a, b) => Math.max(a, b)) * 10), { last_hidden_state: 0 })
-    : { logits: { data: [0, 0, word < 3 ? 1 : 0, ...[3, 4].map((i) => (i === word ? 1 : 0))] } } }) };`);
+    : { logits: { data: [0, 0, word < 3 ? 1 : 0, ...[3, 4, 5].map((i) => (i === word ? 1 : 0))] } } }) };`);
 for (const [i, name] of ["vad", "encoder", "decoder"].entries()) fs.writeFileSync(path.join(dir, name + ".json"), JSON.stringify([btoa(String.fromCharCode(i + 1))]));
-fs.writeFileSync(path.join(dir, "words.json"), JSON.stringify(["", "", "", "▁yes", "▁no"]));
+fs.writeFileSync(path.join(dir, "words.json"), JSON.stringify(["", "", "", "▁yes", "▁no", "▁and"]));
 fs.writeFileSync(path.join(dir, "ort-wasm-simd-threaded.wasm"), "x");
 await import(pathToFileURL(path.join(dir, "worker.mjs")));
 let turn = 0;
@@ -318,6 +435,10 @@ assert.equal(said.length, 1); assert.equal(first(said[0]), "yes"); assert(told[0
 said = await play([500, 3], [800, 0], [500, 4], [1600, 0]);  // a pause for thought is not the end
 assert.equal(said.length, 1); assert(/^yes.* no/.test(said[0]), said[0]);
 assert.equal((await play([500, 3], [1200, 0])).length, 0);   // not finished yet
+assert.equal((await play([500, 5], [2400, 0])).length, 0);   // nobody ends on "and"
+said = await play([500, 5], [2400, 0], [500, 4], [1600, 0]);
+assert.equal(said.length, 1); assert(/^and.* no/.test(said[0]), said[0]);
+assert.equal((await play([500, 5], [3300, 0])).length, 1);   // or they do, after all
 assert.equal((await play([64, 3], [2000, 0])).length, 0);    // a click
 assert.deepEqual(await play([600, 1], [1600, 0]), [""]);     // a voice, but no words: worth asking again
 assert.equal((await play([3000, 0])).length, 0);             // silence
@@ -361,8 +482,8 @@ def test_voice():
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
-@pytest.mark.parametrize("check", [CHECK, AI_CHECK], ids=["demo", "claude"])
-def test_the_page_can_run_a_whole_rehearsal_by_itself(check):
+@pytest.mark.parametrize("check", [CHECK, AI_CHECK, PRACTICE_CHECK, ACCOUNT_CHECK], ids=["demo", "claude", "practice", "account"])
+def test_the_page_works_without_a_server(check):
     done = subprocess.run(["node", "-e", check, str(PHONE / "prompts.js"), str(PHONE / "local.js")], capture_output=True, text=True, timeout=60)
     assert done.stdout.strip() == "ok", done.stderr
 

@@ -86,6 +86,8 @@ button, a, summary, label { touch-action: manipulation; }
 #past { margin-top: 12px; max-height: 18rem; overflow: auto; }
 #past a { display: flex; gap: 12px; align-items: center; justify-content: space-between; min-height: 3.1rem; padding: 10px 14px 10px 18px; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
 #past a:focus-visible { outline-offset: -3px; border-radius: 22px; }
+#past small { display: block; margin-top: 1px; font-size: .8125rem; color: var(--soft); }
+#kept { margin: 8px 18px 0; }
 #past .icon { color: var(--soft); transform: scaleX(-1); }
 
 .examples { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; color: var(--soft); }
@@ -128,6 +130,7 @@ option { color: #1c1c1e; background: #fff; }
 .tabs button:disabled { opacity: .4; cursor: default; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 24px; align-items: start; }
 
+.tabs[hidden] ~ section { margin-top: 28px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 18px 12px; font-size: .8125rem; color: var(--soft); }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .legend i { width: 18px; height: 5px; border-radius: 3px; background: var(--c); }
@@ -196,7 +199,7 @@ dt { font-size: .8125rem; color: var(--soft); }
 #composer textarea { max-height: 9rem; min-height: 36px; padding: 7px 0; }
 #send { flex: none; width: 36px; min-height: 36px; padding: 0; }
 #send::after { content: ""; position: absolute; width: 48px; height: 48px; }
-#composer .more { display: flex; flex-wrap: wrap; gap: 8px; }
+.more { display: flex; flex-wrap: wrap; gap: 8px; }
 #aloud { display: flex; gap: 14px; align-items: center; justify-content: space-between; min-height: 44px; cursor: pointer; }
 
 /* a hands-free talk looks like a phone call. Orange light: the microphone is yours. Blue: they are speaking. You can tell from across the room. */
@@ -226,6 +229,7 @@ dt { font-size: .8125rem; color: var(--soft); }
 .keys { display: flex; gap: 44px; justify-content: center; margin: 18px 0; }
 .key { display: grid; gap: 8px; justify-items: center; min-width: 76px; padding: 0; font: inherit; font-size: .875rem; color: #fff; background: none; border: 0; border-radius: 20px; cursor: pointer; }
 .key .icon { width: 72px; height: 72px; padding: 20px; border-radius: 50%; background: rgb(120 120 128 / .5); }
+.key:disabled { opacity: .4; }
 .key.stop .icon { background: #ff3b30; fill: #fff; stroke-width: 1; padding: 16px; }
 .call :focus-visible { outline-color: #fff; }
 

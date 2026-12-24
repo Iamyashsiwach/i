@@ -50,6 +50,11 @@ class Say(BaseModel):
     text: str = Field(max_length=2000)
 
 
+class Stuck(BaseModel):
+    person: int
+    parent: int | None
+
+
 class About(BaseModel):
     node: int
 
@@ -118,6 +123,10 @@ def create_app(data: Path, pace: float = 0.35) -> FastAPI:
     @app.post("/api/runs/{run}/say")
     async def say(run: str, body: Say):
         return await engine_with(run).say(run, body.person, body.parent, body.text)
+
+    @app.post("/api/runs/{run}/hint")
+    async def hint(run: str, body: Stuck):
+        return await engine_with(run).hint(run, body.person, body.parent)
 
     @app.post("/api/runs/{run}/feedback")
     async def feedback(run: str, body: About):
