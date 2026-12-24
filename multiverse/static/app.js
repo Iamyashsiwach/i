@@ -128,8 +128,10 @@ async function poll(id) {
     if (first) showTab(run.playbook && !state.watched ? "book" : "tree");
     render();
     if (wasRunning && run.status !== "running") $("news").textContent = $("progress").textContent;
-    complain(null);
+    if (state.lost) complain(null);  // clears only its own message, not one from a button
+    state.lost = false;
   } catch (e) {
+    state.lost = true;
     complain(e);
     if (e.status === 404) { $("setup").hidden = false; return; }
   }
@@ -195,10 +197,10 @@ const ink = (talk) => {
 };
 
 function result(end) {
-  const money = state.run.situation.money;
+  const money = state.run.situation.money, points = money || end.score === null ? "" : `, ${Math.round(end.score * 100)}`;
   switch (end.status) {
-    case "agreed": return "✓ " + (money ? amount(end.value) : `Agreed, ${Math.round(end.score * 100)}`);
-    case "left": return "✕ Ended" + (money ? "" : `, ${Math.round(end.score * 100)}`);
+    case "agreed": return "✓ " + (money ? amount(end.value) : "Agreed" + points);
+    case "left": return "✕ Ended" + points;
     case "stalled": return "– No decision" + (money || !end.score ? "" : `, ${Math.round(end.score * 100)}`);
     case "open": return end.round === HUMAN ? "Your move" : state.run.status === "running" ? "Talking…" : "Unfinished";
     default: return "Doesn't count";
@@ -316,7 +318,7 @@ function renderScript() {
   for (const n of talk) {
     const you = n.speaker === "you";
     parts.push(h("div", { className: `speech ${n.speaker}${!reply && n.id === state.selected && n !== end ? " here" : ""}` },
-      h("p", { className: "who" }, you ? "You" : "Them", n.round !== HUMAN && h("span", { textContent: n.tactic })),
+      h("p", { className: "who" }, you ? "You" : "Them", h("span", { textContent: n.round !== HUMAN ? n.tactic : you ? "" : n.ai ? "Claude" : run.demo ? "Pre-written" : "" })),
       h("p", { className: "said", textContent: n.say }),
       n.before !== null && n.note && h("p", { className: "why", textContent: "Why it split here: " + n.note }),
       you && !reply && h("button", { type: "button", className: "link", textContent: "Say something else here", onclick: () => stepIn(n.person, n.parent) })));
@@ -356,10 +358,14 @@ function composer(reply, talk) {
   const form = h("form", { id: "composer" }, h("label", {}, talk.length ? "Your reply" : "How would you open?", text), h("div", {}, send, cancel));
   form.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (send.disabled) return;
     act(send, async () => {
       send.textContent = "They're thinking…";
+      const id = state.run.id;
       try {
-        const [, theirs] = await api(`/runs/${state.run.id}/say`, { ...reply, text: text.value });
+        const [, theirs] = await api(`/runs/${id}/say`, { ...reply, text: text.value });
+        if (state.run?.id !== id) return;
+        if (state.reply !== reply) return await reload();  // you moved on while they were thinking
         Object.assign(state, { selected: theirs.id, reply: null });
         await reload();
         renderScript();

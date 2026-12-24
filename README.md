@@ -41,7 +41,9 @@ filter makes Claude retry a message on another model, which can add a few cents 
 get answers. The default model requires Anthropic to keep requests for 30 days. Leave out names you wouldn't share.
 
 **On a phone.** `uv run python phone/build.py demo.html` packs the demo into one file that runs in any recent phone
-browser with nothing installed. It is the demo only: the lines are pre-written and there is no AI.
+browser with nothing installed. The automatic talks and playbook are the pre-written demo. If you publish the file as a
+Claude artifact that declares the `sample` capability, Claude plays the other person in your own practice chats,
+with no API key. Those use the Claude plan of whoever has the page open.
 
 ## How it works
 

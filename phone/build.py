@@ -12,7 +12,7 @@ STATIC = HERE.parent / "multiverse" / "static"
 ABOUT = (
     "A practice tool for hard conversations such as asking for a raise. You describe the situation, watch simulated "
     "versions of the other person react across up to 36 branching talks, step in with your own words, and get a one-page "
-    "playbook. This is a demo with pre-written lines and no AI. Everything stays in the browser. Shown as rows of dots in blue."
+    "playbook. The automatic talks are a demo with pre-written lines. In your own practice chats Claude plays the other person. Shown as rows of dots in blue."
 )
 # Puts back a half-filled form if the page is updated while it is open.
 KEEP_FORM = (HERE / "keep-form.html").read_text()
@@ -36,7 +36,9 @@ def build() -> str:
     swap('<link rel="stylesheet" href="/static/style.css">', f"<style>\n{css}</style>")
     swap('<script src="/static/app.js" defer></script>\n', "")
     swap("<strong>Demo mode.</strong> These are canned lines, not AI. Set <code>ANTHROPIC_API_KEY</code> and restart for real rehearsals.",
-         "<strong>Demo.</strong> The lines are pre-written, not AI, so don't rely on the advice. What you type stays on this device.")
+         "<strong>Demo.</strong> The automatic talks and the playbook are pre-written, not AI, so don't rely on them. "
+         '<span id="ai-note" hidden>When you practice yourself, Claude plays the other person. It sees that chat and who '
+         "you both are, and it uses your Claude plan.</span>")
     swap("</body>", f"{scripts}{KEEP_FORM}</body>")
     return page
 

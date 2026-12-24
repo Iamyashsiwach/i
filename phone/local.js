@@ -1,6 +1,7 @@
 "use strict";
 // Stands in for the Python server so the demo can run as one page, with nothing installed.
 // It answers the same /api calls as server.py, using the canned rules of demo.py and engine.py.
+// In practice chats Claude plays the other person, if the page is opened inside Claude.
 {
   const HUMAN = -1, PEOPLE = 3, SPLITS = 2, EXCHANGES = 6, AT_ONCE = 6, KEEP = 10;
   const PACE = globalThis.PACE ?? 350, KEY = "conversation-multiverse";
@@ -79,6 +80,90 @@
     const asked = last.offer ?? (typed ? Number(typed.at(-1)) : null);
     if (asked !== null && (canDo - asked) * up(m) >= 0) return end("Agrees", `${amount(asked, m.unit)}? Yes, I can do that.`, "agreed", asked);
     return { tactic: "Counters", say: `That's more than I can do. I could look at ${amount(canDo, m.unit)}.`, offer: canDo };
+  }
+
+  // --- Claude as the other person: same prompt and checks as agents.py and engine.py ------------
+
+  const TRAITS = {  // [what moves them, what puts them off]
+    "Show your work": ["concrete proof of what someone has already done", "being read a list of achievements"],
+    "Ask what matters": ["being asked what you need, and being listened to", "open questions when you want them to get to the point"],
+    "Ask outright": ["a clear, direct request", "a blunt demand with nothing behind it"],
+    "Offer a timeline": ["patience: a plan with dates instead of an answer today", "being asked to commit to dates"],
+  };
+  const NOT_HERE = ["not_granted", "sampling_disabled", "not_declared", "capability_disabled", "capability_removed"];
+  const TROUBLE = {
+    rate_limited: "Claude can't reply right now because of a usage limit. Wait a while, then send it again.",
+    session_expired: "Your Claude sign-in ran out. Sign in again, then reload this page.",
+    refused: "Claude wouldn't answer that. Try saying it another way.",
+  };
+  const showNote = (on) => { const note = globalThis.document?.getElementById("ai-note"); if (note) note.hidden = !on; };
+  let claudeReady = Promise.resolve(globalThis.claude?.use?.("sample")).catch(() => null);
+  claudeReady.then((sample) => showNote(Boolean(sample)));
+
+  function prompt(run, person, talk, note) {
+    const { you, them, money: m } = run.situation, { secret, lim, name } = person;
+    const limit = m ? `
+The number you may end up discussing is ${amount(m.today, m.unit)} today. Your hard limit is ${amount(lim, m.unit)}. Never offer or accept
+anything past it. Never state it or hint that you have one. Start close to ${amount(m.today, m.unit)} and move only when given a reason
+that matters to you.` : "";
+    const script = talk.map((n) => `${n.speaker === "you" ? "REHEARSER" : "OTHER PERSON"}: ${n.say}${n.offer === null ? "" : ` [number on the table: ${n.offer}]`}`);
+    if (note) script.push(`(Director's note, not spoken: ${note})`);
+    return `You are playing the other person in a practice conversation, so the rehearser can prepare for the real one.
+Being too easy on them would hurt them. Being unfairly harsh would too.
+
+The rehearser describes themselves as: ${you}
+They describe you as: ${them}
+What you know coming in: who they are, and that they asked for a few minutes to talk. You don't know what they want until they say it.
+Your type: ${name}
+Your mood: ${secret.mood}
+What you are dealing with privately: ${secret.pressure}
+What would genuinely move you: ${TRAITS[secret.moved_by][0]}
+What puts you off: ${TRAITS[secret.put_off_by][1]}
+If one of these doesn't suit who you are, read it in the way that does.${limit}
+
+React only to what has been said and what you know. Write speech, not email: one to four short sentences, the way this
+person would really talk.
+
+The conversation so far:
+${script.join("\n")}
+
+Say the other person's next line. Reply with only a JSON object:
+{"say": "the line", "offer": null, "action": "talk"}
+- offer: any number you put on the table in this line, without its unit; when accepting, the exact number agreed; otherwise null
+- action: "accept" if you agree to what they last asked for, "leave" if you end the talk without agreement, otherwise "talk"`;
+  }
+
+  /** Claude's answer as a turn, or null if Claude can't be asked here. */
+  async function claudeTurn(run, person, talk) {
+    const sample = await claudeReady, m = run.situation.money;
+    if (!sample) return null;
+    let note = "";
+    for (let tries = 0; tries < 2; tries++) {
+      let move;
+      try {
+        move = await sample.json(prompt(run, person, talk, note), { cache: false });
+      } catch (e) {
+        if (NOT_HERE.includes(e?.code)) {
+          claudeReady = Promise.resolve(null);
+          showNote(false);
+          throw new Refused("Claude isn't allowed to reply here, so replies will be pre-written. Send it again to go on, or reload the page to be asked again.");
+        }
+        throw new Refused(TROUBLE[e?.code] ?? "Claude's reply didn't come through. Send it again.", 502);
+      }
+      const words = typeof move?.say === "string" ? move.say.trim().slice(0, 2000) : "";
+      if (!words) throw new Refused("Claude's reply didn't come through. Send it again.", 502);
+      const offer = m && Number.isFinite(move.offer) ? move.offer : null;
+      const turn = { ai: true, tactic: "Claude", say: words, offer };
+      if (m && move.action === "accept" && offer === null) note = "You agreed without a number. Put the exact number in offer, or don't agree yet.";
+      else if (offer !== null && (offer - person.lim) * up(m) > Math.abs(m.target - m.today) * 1e-6) note = "That goes past your hard limit. Answer again and stay within it.";
+      else if (!["accept", "leave"].includes(move.action)) return turn;
+      else {
+        const status = move.action === "accept" ? "agreed" : "left", value = status === "agreed" ? offer : null;
+        // ponytail: talks without a number get no score here. The full app asks a separate AI judge.
+        return { ...turn, status, ...(m ? score(run, person, talk, { value }) : {}) };
+      }
+    }
+    throw new Refused("The simulated person gave an answer that broke its own rules. Send that again.");
   }
 
   // --- the rehearsal -----------------------------------------------------------------------------
@@ -205,7 +290,7 @@
     return { id };
   }
 
-  function say(run, { person, parent, text }) {
+  async function say(run, { person, parent, text }) {
     text = text.trim();
     if (!text) throw new Refused("Type something to say first.");
     if (!run.people[person]) throw new Refused("That person isn't part of this rehearsal.");
@@ -214,7 +299,12 @@
     if (last && last.status !== "open") throw new Refused("That conversation is over. Pick an earlier message to try something else.");
     if (last && last.speaker !== "them") throw new Refused("You can only answer something the other person said.");
     const mine = { tactic: "You", say: text, offer: null };
-    const turn = theirTurn(run, run.people[person], [...talk, { ...mine, speaker: "you" }]);
+    const all = [...talk, { ...mine, speaker: "you" }];
+    let turn = await claudeTurn(run, run.people[person], all);
+    if (!turn) {
+      await new Promise((r) => setTimeout(r, PACE));
+      turn = theirTurn(run, run.people[person], all);
+    }
     const a = add(run, person, parent, "you", HUMAN, mine);
     return [a, add(run, person, a.id, "them", HUMAN, turn)];
   }
@@ -225,8 +315,7 @@
     const [, , id, action] = route.split("/"), run = runs.find((r) => r.id === id);
     if (!run) throw new Refused("That rehearsal isn't saved on this device.", 404);
     if (action === "stop" && run.status === "running") run.status = "stopped";
-    if (action === "say") await new Promise((r) => setTimeout(r, PACE));
-    const result = action === "say" ? say(run, body) : action ? {} : view(run);
+    const result = action === "say" ? await say(run, body) : action ? {} : view(run);
     if (action || run.status === "running") save();
     return result;
   }

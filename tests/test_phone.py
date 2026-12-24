@@ -12,8 +12,8 @@ PHONE = Path(__file__).parent.parent / "phone"
 CHECK = r"""
 const fs = require("fs"), vm = require("vm"), assert = require("assert"), code = fs.readFileSync(process.argv[1], "utf8");
 const saved = {};
-const open = (pace = 1) => {
-  const c = vm.createContext({ PACE: pace, setTimeout, console, structuredClone, Response, fetch: () => assert.fail("went online"),
+const open = (pace = 1, claude) => {
+  const c = vm.createContext({ PACE: pace, claude, setTimeout, console, structuredClone, Response, fetch: () => assert.fail("went online"),
     amount: (x, unit) => x + unit, localStorage: { getItem: (k) => saved[k] ?? null, setItem: (k, v) => { saved[k] = v; } } });
   vm.runInContext(code, c);
   return async (path, body) => {
@@ -57,6 +57,49 @@ const over = (v) => v.status !== "running";
   saved["conversation-multiverse"] = frozen;
   const v = await until(open(), id, over);
   assert.equal(v.status, "done"); assert.equal(v.talks.finished, 36); assert.equal(v.splits.count, 24);
+
+  // Practice with Claude, played here by a list of ready answers.
+  const asked = [], answers = [];
+  const sample = { json: async (input, options) => { asked.push(input); assert.equal(options.cache, false); const a = answers.shift(); if (a.code) throw a; return a; } };
+  api = open(1, { use: async (name) => (name === "sample" ? sample : null) });
+  const secret = { ...base, goal: "GOAL-TEXT", facts: ["FACT-TEXT"], money: { unit: "$", today: 2000, target: 1717 } };
+  const { data: { id: ai } } = await api("/runs", secret);
+  const done = await until(api, ai, over), lim = done.people[0].lim;
+  const talkTo = (text, parent = null, run = ai) => api(`/runs/${run}/say`, { person: 0, parent, text });
+  assert.equal(asked.length, 0, "the automatic talks must not use the person's Claude plan");
+
+  answers.push({ say: "What's on your mind?", offer: null, action: "talk" });
+  let [, them] = (await talkTo("Hi there")).data;
+  assert(them.ai && them.say === "What's on your mind?" && them.status === "open");
+  assert(asked[0].includes("Hi there") && !/GOAL-TEXT|FACT-TEXT|1717|1,717/.test(asked[0]), "Claude was told the person's plans");
+
+  answers.push({ say: "Fine, 1.", offer: 1, action: "accept" }, { say: "Deal.", offer: lim, action: "accept" });
+  [, them] = (await talkTo("Lower it to 1", them.id)).data;
+  assert(them.status === "agreed" && them.value === lim && them.score === 1, "went past the hidden limit");
+  assert(asked[2].includes("past your hard limit"));
+
+  const before = (await api("/runs/" + ai)).data.nodes.length;
+  answers.push({ say: "Ok, 1.", offer: 1, action: "talk" }, { say: "Ok, 1.", offer: 1, action: "talk" });
+  assert.equal((await talkTo("Hi")).status, 409);
+  for (const [bad, said] of [[{ code: "rate_limited" }, /usage limit/], [{ code: "upstream_error" }, /Send it again/], [{ say: 5 }, /Send it again/]]) {
+    answers.push(bad);
+    const r = await talkTo("Hi");
+    assert(r.status === 502 && said.test(r.data.detail));
+  }
+  assert.equal((await api("/runs/" + ai)).data.nodes.length, before, "a failed send left something behind");
+
+  const { data: { id: plain } } = await api("/runs", { ...base, money: null });
+  await until(api, plain, over);
+  answers.push({ say: "Yes, go for it.", offer: 7, action: "accept" });
+  [, them] = (await talkTo("Can I?", null, plain)).data;
+  assert(them.status === "agreed" && them.score === null && them.offer === null);
+
+  // Saying no to Claude goes back to pre-written replies, and doesn't ask again.
+  answers.push({ code: "not_granted" });
+  assert.match((await talkTo("Hi")).data.detail, /pre-written/);
+  const count = asked.length;
+  [, them] = (await talkTo("Hi")).data;
+  assert(them.say && !them.ai && asked.length === count);
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });
 """
