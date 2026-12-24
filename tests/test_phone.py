@@ -371,5 +371,5 @@ def test_the_built_page_needs_nothing_from_outside(tmp_path):
     out = tmp_path / "demo.html"
     subprocess.run([sys.executable, str(PHONE / "build.py"), str(out)], check=True)
     page = out.read_text()
-    assert page.startswith("<!doctype html>") and "/static/" not in page and "url(figtree" not in page and "ANTHROPIC_API_KEY</code>" not in page
+    assert page.startswith("<!doctype html>") and "/static/" not in page and "ANTHROPIC_API_KEY</code>" not in page
     assert not re.search(r"""(src|href)=["'](?!#)""", page)

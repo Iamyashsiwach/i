@@ -18,6 +18,8 @@ function svg(tag, attrs) {
 
 const ICONS = {
   back: "M15 5l-7 7 7 7",
+  send: "M12 19.5V5M5.5 11.5L12 5l6.5 6.5",
+  end: "M2.5 14.6c5.2-5 13.8-5 19 0l-2.2 3-4.4-1.5v-2.7c-1.9-.5-3.9-.5-5.8 0v2.7l-4.4 1.5Z",
   mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21",
 };
 function icon(name) {
@@ -27,6 +29,64 @@ function icon(name) {
 }
 const face = (name) => h("span", { className: "face", ariaHidden: "true", textContent: [...name][0]?.toUpperCase() });
 const narrow = matchMedia("(max-width: 960px)");  // where each talk is a page of its own, as in style.css
+
+// --- movement --------------------------------------------------------------------------------
+
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const RESPONSE = 0.4;  // seconds. Every spring here settles without a bounce.
+const SPRING = "linear(0, 0.113, 0.317, 0.511, 0.666, 0.778, 0.856, 0.908, 0.942, 0.964, 0.978, 0.986, 0.992, 0.995, 1)";  // the same one, for the browser to play
+const EASE = CSS.supports("transition-timing-function", SPRING) ? SPRING : "cubic-bezier(.2, .8, .2, 1)";
+
+/** Slide something in from where it lives. It never blocks a tap, and becomes a fade for anyone who has asked for less movement. */
+function arrive(from, ...els) {
+  for (const el of els) el?.animate([still.matches ? { opacity: 0 } : { opacity: 0.3, transform: from }, {}], { duration: 510, easing: EASE });
+}
+
+/** The highlight behind the tabs. It follows a finger exactly, keeps its speed when let go, and can be caught on the way. */
+const thumb = { at: 0, speed: 0, frame: 0 };  // `at` runs from 0, the first tab, to 1
+function putThumb(at) {
+  thumb.at = at;
+  $("thumb").style.transform = `translateX(${at * 100}%)`;
+}
+function slideThumb(to) {
+  cancelAnimationFrame(thumb.frame);
+  const off = thumb.at - to, speed = thumb.speed, w = (2 * Math.PI) / RESPONSE, start = performance.now();
+  if (still.matches) return putThumb(to);
+  thumb.frame = requestAnimationFrame(function step(now) {
+    const t = Math.max(0, now - start) / 1000, fade = Math.exp(-w * t), push = speed + w * off;
+    putThumb(to + (off + push * t) * fade);
+    thumb.speed = (speed - w * push * t) * fade;
+    if (Math.abs(thumb.at - to) > 0.001 || Math.abs(thumb.speed) > 0.01) thumb.frame = requestAnimationFrame(step);
+    else { putThumb(to); thumb.speed = 0; }
+  });
+}
+{
+  const bar = $("thumb").parentElement;
+  let drag = null;
+  bar.addEventListener("pointerdown", (e) => {
+    cancelAnimationFrame(thumb.frame);
+    thumb.speed = 0;
+    drag = { x: e.clientX, at: thumb.at, moved: false, trail: [] };
+  });
+  bar.addEventListener("pointermove", (e) => {
+    if (!drag || (!drag.moved && Math.abs(e.clientX - drag.x) < 10)) return;
+    if (!drag.moved) { drag.moved = true; drag.x = e.clientX; bar.setPointerCapture(e.pointerId); }
+    const width = $("thumb").offsetWidth, end = $("tab-book").disabled ? 0 : 1, to = drag.at + (e.clientX - drag.x) / width;
+    const over = to < 0 ? to : Math.max(0, to - end);  // past the end it resists, rather than stopping dead
+    putThumb(Math.min(end, Math.max(0, to)) + (over * 0.55) / (1 + 0.55 * Math.abs(over)) / 4);
+    drag.trail = [...drag.trail.filter((p) => e.timeStamp - p.t < 80), { x: e.clientX / width, t: e.timeStamp }];
+  });
+  const drop = (e) => {
+    if (!drag) return;
+    const { moved, trail } = drag, first = trail[0], last = trail.at(-1);
+    drag = null;
+    if (!moved) return slideThumb($("panel-book").hidden ? 0 : 1);  // a tap: the button itself does the rest
+    thumb.speed = last.t > first.t && e.timeStamp - last.t < 80 ? ((last.x - first.x) / (last.t - first.t)) * 1000 : 0;
+    showTab(thumb.at + thumb.speed * 0.099 > 0.5 && !$("tab-book").disabled ? "book" : "tree");  // where a flick would have carried it
+  };
+  bar.addEventListener("pointerup", drop);
+  bar.addEventListener("pointercancel", drop);
+}
 
 async function api(path, body) {
   const options = body === undefined ? {} : {
@@ -154,6 +214,7 @@ async function route() {
   $("setup").hidden = Boolean(id);
   $("run").hidden = true;
   $("new-link").hidden = !id;
+  $("brand").hidden = Boolean(id);
   if (!id) listPast();
   if (id) await poll(id);
   backToCall(id);
@@ -176,7 +237,11 @@ async function poll(id) {
     if (first || !held) {  // redrawing under a finger would lose the tap
       if (run.status === "running") state.watched = true;
       show(run);
-      if (first) showTab(run.playbook && !state.watched ? "book" : "tree");
+      if (first) {
+        showTab(run.playbook && !state.watched ? "book" : "tree");
+        cancelAnimationFrame(thumb.frame);
+        putThumb($("panel-book").hidden ? 0 : 1);  // nothing moved, so nothing slides
+      }
       if (wasRunning && run.status !== "running") $("news").textContent = $("progress").textContent;
     }
     if (state.lost) complain(null);  // clears only its own message, not one from a button
@@ -214,6 +279,7 @@ function showTab(name) {
     $("tab-" + x).setAttribute("aria-selected", x === name);
     $("panel-" + x).hidden = x !== name;
   }
+  slideThumb(name === "book" ? 1 : 0);
   if (state.run) offerBook();
 }
 function offerBook() {
@@ -322,24 +388,30 @@ function select(id) {
 
 /** On a phone a talk is a page of its own, so the phone's Back button should leave the talk, not the rehearsal. */
 function openTalk() {
-  if (narrow.matches && !$("run").classList.contains("reading")) history.pushState({ talk: true }, "");
+  if (!narrow.matches || $("run").classList.contains("reading")) return;
+  history.pushState({ talk: true }, "");
+  $("run").classList.add("reading");
+  arrive("translateX(60%)", $("script"));
 }
-function closeTalk() {
+function closeTalk(slide = true) {
   const row = document.querySelector(".row[aria-pressed=true]")?.dataset.key;
   hangUp();
   Object.assign(state, { selected: null, reply: null });
   renderTree();
   renderScript();
   const back = row && document.querySelector(`[data-key="${CSS.escape(row)}"]`);
+  if (narrow.matches && slide) arrive("translateX(-30%)", ...document.querySelectorAll(".run-head, .tabs, .split > :first-child"));  // it left to the left, so it comes back from there
   back?.focus({ preventScroll: true });
   if (back) back.scrollIntoView({ block: "center" }); else scrollTo(0, 0);
 }
 /** Leave by the same way as the phone's Back button, so that the two never disagree about where you are. */
 const leaveTalk = () => (history.state?.talk ? history.back() : closeTalk());
-addEventListener("popstate", () => { if (state.run && !history.state?.talk && $("run").classList.contains("reading") && narrow.matches) closeTalk(); });
+addEventListener("popstate", (e) => {  // some browsers slide the page themselves when you swipe back
+  if (state.run && !history.state?.talk && $("run").classList.contains("reading") && narrow.matches) closeTalk(!e.hasUAVisualTransition);
+});
 
 function renderTree() {
-  const run = state.run, ROW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
+  const run = state.run, root = getComputedStyle(document.documentElement), ROW = parseFloat(root.getPropertyValue("--row")) * parseFloat(root.fontSize);  // rem, so rows grow with the text
   const focused = document.activeElement?.dataset?.key;
   const chosen = new Set(state.selected ? talkOf(state.selected).map((n) => n.id) : []);
   const drawn = run.people.map((person) => layout(person.idx));
@@ -430,7 +502,7 @@ function renderScript() {
   }
   const talk = reply ? (reply.parent === null ? [] : pathTo(reply.parent)) : talkOf(state.selected);
   const person = run.people[reply ? reply.person : last.person], end = talk.at(-1);
-  const parts = [h("button", { type: "button", className: "back", onclick: leaveTalk }, icon("back"), "All conversations"),
+  const parts = [h("button", { type: "button", className: "back", onclick: () => leaveTalk() }, icon("back"), "Conversations"),
     h("div", { className: "chat-head" }, face(person.name), h("h2", { textContent: person.name }))];
   if (!reply) parts.push(h("p", { className: "result", textContent: explain(end) }));
   if (talk.length) {
@@ -562,7 +634,9 @@ async function callThem(reply) {
   const tell = (text, title = text, line = "") => { now(title, line); return read({ you: true, say: text }); };
   let said = "";
   complain(null);
+  for (const a of $("script").getAnimations()) a.finish();  // a call can't fill the screen from inside something that is moving
   renderScript();
+  if (narrow.matches) arrive("translateY(100%)", $("call"));
   try {
     Voice.warmUp(true);
     // Allowing the microphone reloads the page. This remembers where to come back to.
@@ -572,9 +646,12 @@ async function callThem(reply) {
     if (!on()) return;
     try { sessionStorage.removeItem(CALLING); } catch { /* storage is off */ }
     navigator.wakeLock?.request("screen").then((lock) => { if (on()) call.lock = lock; else lock.release(); }, () => {});
+    let level = 0;
     requestAnimationFrame(function pulse() {
       if (!on()) return;
-      $("call")?.style.setProperty("--level", Ears.level.toFixed(2));
+      const loud = Ears.level;
+      level += (loud - level) * (loud > level ? 0.5 : 0.12);  // quick to rise, slow to fall, like a breath
+      $("call")?.style.setProperty("--level", level.toFixed(3));
       requestAnimationFrame(pulse);
     });
     await tell(reply.parent === null ? "They're listening. How would you open?" : "Go ahead.");
@@ -628,7 +705,15 @@ function hangUp() {
   state.call.lock?.release().catch(() => {});
   state.call = null;
   Ears.close();
+  const old = $("call");
   if (state.run) renderScript();
+  if (!old || !narrow.matches || document.hidden) return;
+  // It came up from the bottom, so it goes back there. Only a picture of it: the page below already works.
+  for (const el of [old, ...old.querySelectorAll("[id]")]) el.removeAttribute("id");
+  Object.assign(old, { inert: true, ariaHidden: "true" });
+  old.style.pointerEvents = "none";
+  document.body.append(old);
+  old.animate([{}, still.matches ? { opacity: 0 } : { transform: "translateY(100%)" }], { duration: 300, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" }).onfinish = () => old.remove();
 }
 addEventListener("visibilitychange", () => { if (document.hidden) hangUp(); });  // never listen from a page nobody is looking at
 
@@ -650,14 +735,14 @@ function backToCall(id) {
 
 function callPanel() {
   const orders = ["“start over”", state.run.can_ask && "“how did I do”", "“stop listening”"].filter(Boolean);
-  return h("div", { id: "call" },
+  return h("div", { id: "call", className: "call" },
     h("h2", { textContent: state.call.name }),
-    h("div", { id: "orb", ariaHidden: "true" }, icon("mic"), h("b", {}, h("i"), h("i"), h("i"))),
-    h("p", { id: "doing", role: "status" }),
-    h("p", { id: "heard" }),
-    h("div", {},
-      h("button", { type: "button", id: "cut-in", className: "button quiet", textContent: "Cut in", onclick: Voice.hush }),
-      h("button", { type: "button", id: "hang-up", className: "button", textContent: "End call", onclick: () => { hangUp(); $("call-them")?.querySelector("button").focus(); } })),
+    h("div", { className: "orb", ariaHidden: "true" }, icon("mic"), h("b", {}, h("i"), h("i"), h("i"))),
+    h("p", { id: "doing", className: "doing", role: "status" }),
+    h("p", { id: "heard", className: "heard" }),
+    h("div", { className: "keys" },
+      h("button", { type: "button", id: "cut-in", className: "key", onclick: Voice.hush }, icon("mic"), "Cut in"),
+      h("button", { type: "button", id: "hang-up", className: "key stop", onclick: () => { hangUp(); $("call-them")?.querySelector("button").focus({ preventScroll: true }); } }, icon("end"), "End call")),
     h("p", { className: "hint", textContent: `You can also say ${orders.slice(0, -1).join(", ")} or ${orders.at(-1)}.` }));
 }
 
@@ -674,14 +759,15 @@ function showCall() {
 }
 
 function composer(reply, talk) {
-  const send = h("button", { className: "button", textContent: "Send" });
-  const text = h("textarea", { name: "text", rows: 2, required: true, maxLength: 2000 });
+  const send = h("button", { id: "send", className: "button", ariaLabel: "Send" }, icon("send"));
+  const asked = talk.length ? "Your reply" : "How would you open?";
+  const text = h("textarea", { name: "text", rows: 1, required: true, maxLength: 2000, placeholder: asked, ariaLabel: asked });
   text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
   const speak = h("button", { type: "button", id: "speak", className: "button quiet", onclick: () => {
     complain(null);
     (Voice.listening ? Voice.finish() : Voice.listen(text)).catch(complain);
   } });
-  const aloud = h("input", { type: "checkbox", checked: Voice.aloud, onchange: () => { Voice.aloud = aloud.checked; } });
+  const aloud = h("input", { type: "checkbox", role: "switch", checked: Voice.aloud, onchange: () => { Voice.aloud = aloud.checked; } });
   const cancel = h("button", { type: "button", className: "button quiet", textContent: "Cancel", onclick: () => {
     hangUp();
     state.reply = null;
@@ -692,13 +778,13 @@ function composer(reply, talk) {
   } });
   const form = h("form", { id: "composer" },
     h("div", { id: "call-them" },
-      h("button", { type: "button", className: "button", onclick: () => callThem(reply) }, icon("mic"), "Talk hands-free"),
+      h("button", { type: "button", className: "button big", onclick: () => callThem(reply) }, icon("mic"), "Talk hands-free"),
       h("p", { className: "hint", textContent: "Tap once, then just talk. Your voice is turned into text on this device. The first time downloads about 52 MB." }),
       h("p", { className: "blocked", hidden: true })),
-    h("label", {}, talk.length ? "Your reply" : "How would you open?", text),
+    h("div", { className: "write" }, text, send),
     h("p", { id: "keyboard-mic", className: "hint", textContent: "To speak instead of typing, tap the microphone on your keyboard, if it has one." }),
-    h("div", {}, send, speak, cancel),
-    h("label", { id: "aloud", className: "check" }, aloud, "Read their replies aloud"));
+    h("div", { className: "more" }, speak, cancel),
+    h("label", { id: "aloud" }, "Read their replies aloud", aloud));
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     if (send.disabled) return;
@@ -707,11 +793,24 @@ function composer(reply, talk) {
     act(send, async () => {
       speak.disabled = true;
       await Voice.finish();
-      send.textContent = "They're thinking…";
+      const line = text.value;
+      // Your line goes up at once, and they start typing. If it fails, it goes back in the box.
+      const mine = h("div", { className: "speech you" }, h("p", { className: "said", textContent: line }));
+      const typing = h("div", { className: "speech them typing", role: "status" }, h("p", { className: "said" }, h("span", { className: "sr", textContent: "They're thinking…" }), h("i"), h("i"), h("i")));
+      const sent = h("div", { id: "sent" }, mine, typing);
+      form.before(sent);
+      text.value = "";
+      const touch = matchMedia("(pointer: coarse)").matches;
+      let writing = false;  // on your next line already, even if there is no letter yet
+      if (touch) text.blur();
+      text.addEventListener("focus", () => { writing = touch; });
       try {
-        const theirs = await say(reply, text.value);
+        const theirs = await say(reply, line);
         if (!theirs) return;
-        if (matchMedia("(pointer: coarse)").matches) {  // go to the reply, not to the box: that would open the keyboard over it
+        if ((writing || text.value) && $("composer")) {
+          $("composer").text.value = text.value;
+          $("composer").text.focus();
+        } else if (touch) {  // go to the reply, not to the box: that would open the keyboard over it
           const said = [...$("script").querySelectorAll(".speech")].at(-1);
           said.tabIndex = -1;
           said.focus();
@@ -720,8 +819,11 @@ function composer(reply, talk) {
           $("script").scrollTop = $("script").scrollHeight;
         }
         if (Voice.aloud && Voice.canRead) Voice.read([{ person: theirs.person, say: theirs.say }]).catch(complain);
+      } catch (error) {
+        text.value = [line, text.value].filter(Boolean).join("\n");
+        throw error;
       } finally {
-        send.textContent = "Send";
+        sent.remove();
         speak.disabled = false;
       }
     });

@@ -11,8 +11,8 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="#"><svg viewBox="0 0 24 16" aria-hidden="true"><path d="M8 8l6-6h8M8 8l6 6h8"/><path class="start" d="M2 8h6"/></svg>Conversation Multiverse</a>
-  <a class="button quiet" href="#" id="new-link" hidden>New</a>
+  <a class="brand" id="brand" href="#"><svg viewBox="0 0 24 16" aria-hidden="true"><path d="M8 8l6-6h8M8 8l6 6h8M2 8h6"/></svg>Conversation Multiverse</a>
+  <a class="nav-back" href="#" id="new-link" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Rehearsals</a>
 </header>
 <p class="demo-note" id="demo-note" hidden><strong>Demo mode.</strong> These are canned lines, not AI. Set <code>ANTHROPIC_API_KEY</code> and restart for real rehearsals.</p>
 <p class="alert" id="alert" role="alert" hidden></p>
@@ -22,7 +22,7 @@
       <h1>What conversation are you dreading?</h1>
       <p class="lede">Practice it on simulated versions of the other person, and see what works before you say it for real.</p>
       <div id="talk" hidden>
-        <button type="button" class="button talk-now" id="talk-now"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>Talk hands-free now</button>
+        <button type="button" class="button big talk-now" id="talk-now"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>Talk hands-free now</button>
         <p class="hint">Tap once, then just talk, like a phone call. It uses the raise example unless you fill in your own below. The first time downloads about 52 MB.</p>
         <p class="blocked" hidden></p>
       </div>
@@ -38,7 +38,7 @@
   </section>
   <section id="past-box" hidden>
     <h2>Your rehearsals</h2>
-    <ul id="past"></ul>
+    <ul class="group" id="past"></ul>
   </section>
   <section>
     <h2>Set up your own</h2>
@@ -50,35 +50,40 @@
     </p>
     <form id="form">
       <div>
-        <label>Who are you?<input name="you" required maxlength="200" placeholder="A designer, three years on the team"></label>
-        <label>Who are you talking to?<input name="them" required maxlength="200" placeholder="My manager, who is fair but busy"></label>
-        <label>What do you want?<textarea name="goal" required maxlength="2000" rows="2" placeholder="A 20% raise at my yearly review"></textarea></label>
-        <label>True facts you can use<span class="hint">One per line. The coach may use only these, so it won't make things up.</span>
-          <textarea name="facts" rows="4" placeholder="I led the redesign that shipped in June"></textarea></label>
+        <div class="group">
+          <label>Who are you?<input name="you" required maxlength="200" placeholder="A designer, three years on the team"></label>
+          <label>Who are you talking to?<input name="them" required maxlength="200" placeholder="My manager, who is fair but busy"></label>
+          <label>What do you want?<textarea name="goal" required maxlength="2000" rows="2" placeholder="A 20% raise at my yearly review"></textarea></label>
+        </div>
+        <div class="group">
+          <label>True facts you can use<textarea name="facts" rows="3" aria-describedby="facts-note" placeholder="I led the redesign that shipped in June"></textarea></label>
+        </div>
+        <p class="hint" id="facts-note">One per line. The coach may use only these, so it won't make things up.</p>
       </div>
       <div>
-        <fieldset>
-          <legend>Is it about a number?</legend>
-          <label class="check"><input type="checkbox" name="hasMoney"> Yes, such as pay, rent or a price</label>
+        <div class="group">
+          <label class="check">Is it about a number, such as pay or rent?<input type="checkbox" name="hasMoney" role="switch"></label>
           <div class="three" id="money" hidden>
             <label>Unit<input name="unit" maxlength="12" placeholder="% or $"></label>
             <label>Today<input name="today" type="number" step="any" placeholder="0"></label>
             <label>Your target<input name="target" type="number" step="any" placeholder="20"></label>
           </div>
-        </fieldset>
-        <label id="who-field" hidden>Who plays the talks?<select name="who">
-          <option value="claude">Claude (real AI)</option>
-          <option value="demo">Demo (pre-written lines, instant)</option>
-        </select></label>
-        <label>How much to rehearse<select name="rounds">
-          <option value="0">Quick: 12 conversations</option>
-          <option value="1">Medium: 24 conversations</option>
-          <option value="2" selected>Full: 36 conversations</option>
-        </select></label>
-        <label id="budget-field">Stop spending at (US$)<input name="budget" type="number" min="0.5" max="50" step="0.5" value="5"></label>
+        </div>
+        <div class="group">
+          <label class="pick" id="who-field" hidden>Who plays the talks?<select name="who">
+            <option value="claude">Claude (real AI)</option>
+            <option value="demo">Demo (pre-written)</option>
+          </select></label>
+          <label class="pick">How much to rehearse<select name="rounds">
+            <option value="0">Quick: 12 talks</option>
+            <option value="1">Medium: 24 talks</option>
+            <option value="2" selected>Full: 36 talks</option>
+          </select></label>
+          <label class="pick" id="budget-field">Stop spending at (US$)<input name="budget" type="number" min="0.5" max="50" step="0.5" value="5"></label>
+        </div>
         <p class="hint" id="usage" hidden></p>
-        <button class="button" id="start">Start rehearsing</button>
-        <button type="button" class="button quiet talk-now" id="talk-own" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>Talk it through hands-free</button>
+        <button class="button big" id="start">Start rehearsing</button>
+        <button type="button" class="button big quiet talk-now" id="talk-own" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>Talk it through hands-free</button>
       </div>
     </form>
   </section>
@@ -97,6 +102,7 @@
   </div>
   <p class="sr" id="news" role="status"></p>
   <div class="tabs" role="tablist" aria-label="Results">
+    <span id="thumb" aria-hidden="true"></span>
     <button role="tab" id="tab-tree" aria-controls="panel-tree">Conversations</button>
     <button role="tab" id="tab-book" aria-controls="panel-book">Playbook</button>
   </div>
