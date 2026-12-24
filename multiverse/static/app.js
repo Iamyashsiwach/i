@@ -46,8 +46,7 @@ async function act(button, work) {
 }
 
 // Same rules as Money.show in models.py.
-function amount(x) {
-  const unit = state.run.situation.money.unit;
+function amount(x, unit = state.run.situation.money.unit) {
   const n = Math.abs(x).toLocaleString("en-US", { maximumFractionDigits: 6 });
   const sign = x < 0 ? "-" : "";
   if (["$", "€", "£", "₹", "¥"].includes(unit)) return sign + unit + n;
@@ -223,6 +222,7 @@ function talkOf(id) {
 }
 
 function select(id) {
+  tip();
   state.selected = id;
   state.reply = null;
   renderTree();
@@ -231,7 +231,7 @@ function select(id) {
 }
 
 function renderTree() {
-  const run = state.run, ROW = 28;
+  const run = state.run, ROW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
   const focused = document.activeElement?.dataset?.key;
   const chosen = new Set(state.selected ? talkOf(state.selected).map((n) => n.id) : []);
   $("tree").replaceChildren(...run.people.map((person) => {
@@ -323,6 +323,9 @@ function renderScript() {
   }
   if (reply) parts.push(composer(reply, talk));
   if (person.secret) parts.push(secrets(person));
+  parts.push(h("button", { type: "button", className: "link back", textContent: "Back to all conversations", onclick: () => {
+    (document.querySelector(".row[aria-pressed=true]") ?? $("tree")).scrollIntoView({ block: "center" });
+  } }));
   box.replaceChildren(...parts);
 }
 

@@ -113,6 +113,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .speech.here .said { background: light-dark(#e3effd, #17304f); box-shadow: 0 0 0 5px light-dark(#e3effd, #17304f); border-radius: 1px; }
 .speech .link { font-size: .8125rem; }
 .lesson { font-size: .875rem; color: var(--soft); margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.back { display: none; margin-top: 16px; }
 #composer { gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--rule); }
 #composer div { display: flex; gap: 8px; }
 details { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--rule); font-size: .9375rem; }
@@ -139,6 +140,13 @@ dd { margin: 0; }
 @media (max-width: 960px) {
   .split { grid-template-columns: minmax(0, 1fr); }
   #script { position: static; max-height: none; }
+  .back { display: block; }
+}
+@media (pointer: coarse) {
+  :root { --row: 40px; }
+  .row span { white-space: normal; line-height: 1.2; max-height: 2.4em; }
+  .button, .link, summary { min-height: 44px; }
+  .past select { font-size: 1rem; }  /* smaller text makes iPhones zoom in */
 }
 @media (max-width: 560px) {
   .top, .demo-note, .alert { padding-inline: 16px; }

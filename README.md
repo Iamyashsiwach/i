@@ -40,6 +40,9 @@ filter makes Claude retry a message on another model, which can add a few cents 
 **Privacy.** Rehearsals are saved only on your computer, but in AI mode what you type is sent to Anthropic to
 get answers. The default model requires Anthropic to keep requests for 30 days. Leave out names you wouldn't share.
 
+**On a phone.** `uv run python phone/build.py demo.html` packs the demo into one file that runs in any recent phone
+browser with nothing installed. It is the demo only: the lines are pre-written and there is no AI.
+
 ## How it works
 
 ```
