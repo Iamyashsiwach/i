@@ -72,7 +72,8 @@ class Engine:
 
     def resume_all(self):
         for run in self.store.running():
-            self._launch(run)
+            if self.live or self.store.run(run)["demo"]:
+                self._launch(run)  # an AI run without a key stays paused until there is one
 
     def _launch(self, run: str):
         self.tasks[run] = task = asyncio.create_task(self._drive(run))
@@ -344,12 +345,17 @@ class Engine:
         people = await self._add_people(run, n, len(self.store.people(run)))
         notes = Playbook(**row["playbook"]).model_dump_json(exclude_none=True, indent=1)
 
+        async def score(person, round, playbook=None):
+            try:
+                return (await self._play_out(run, person, [], round, playbook))["score"]
+            except (BudgetExceeded, *PASSING):
+                return None
+
         async def pair(person):
-            ends = await asyncio.gather(self._play_out(run, person, [], EXAM), self._play_out(run, person, [], EXAM_WITH_PLAYBOOK, notes))
-            return tuple(e["score"] for e in ends)
+            return await asyncio.gather(score(person, EXAM), score(person, EXAM_WITH_PLAYBOOK, notes))
 
         # A pair only counts if both talks could be scored.
-        return [p for p in await asyncio.gather(*map(pair, people)) if None not in p]
+        return [(a, b) for a, b in await asyncio.gather(*map(pair, people)) if a is not None and b is not None]
 
     # --- reading results -----------------------------------------------------------------------
 
@@ -408,7 +414,7 @@ class Engine:
         gains = [x["after"] - x["before"] for x in results["splits"]]
         openings = sum(n["parent"] is None and n["round"] == 0 for n in nodes)
         return {
-            **row, "people": people, "nodes": nodes, "openings": results["openings"],
+            **row, "paused": not over and run not in self.tasks, "people": people, "nodes": nodes, "openings": results["openings"],
             "splits": {"count": len(gains), "better": sum(g > 0.005 for g in gains)},
             "talks": {"finished": sum(n["status"] != "open" and n["round"] >= 0 for n in nodes),
                       "expected": (openings or PEOPLE * OPENINGS) + row["rounds"] * PEOPLE * 2 * ALTERNATIVES},

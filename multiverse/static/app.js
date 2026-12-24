@@ -147,6 +147,10 @@ function showTab(name) {
     $("tab-" + x).setAttribute("aria-selected", x === name);
     $("panel-" + x).hidden = x !== name;
   }
+  if (state.run) offerBook();
+}
+function offerBook() {
+  $("read-book").hidden = state.run.status === "running" || !state.run.playbook || !$("panel-book").hidden;
 }
 for (const x of ["tree", "book"]) {
   $("tab-" + x).addEventListener("click", () => showTab(x));
@@ -269,7 +273,7 @@ function renderTree() {
     graph.style.height = height + "px";
     return h("section", { className: "person" },
       h("div", { className: "person-head" }, h("h2", { textContent: person.name }),
-        h("button", { type: "button", className: "link", "data-key": "p" + person.idx, textContent: "Practise with them yourself", onclick: () => stepIn(person.idx, null) })),
+        h("button", { type: "button", className: "link", "data-key": "p" + person.idx, textContent: "Practice with them yourself", onclick: () => stepIn(person.idx, null) })),
       h("div", { className: "lines" + (chosen.size ? " picked" : "") }, graph, h("div", { className: "rows" }, ...rows)));
   }));
   if (!run.people.length && run.status === "running") $("tree").append(h("p", { textContent: "Creating the people you'll talk to…" }));
@@ -324,7 +328,7 @@ function renderScript() {
 
 function explain(end) {
   const run = state.run, money = run.situation.money;
-  const score = end.score === null ? "" : money ? ` That is ${Math.round(end.score * 100)}% of the best deal this person could give.` : ` The AI judge gave it ${Math.round(end.score * 100)} out of 100.`;
+  const score = end.score === null ? "" : money ? ` That is ${Math.round(end.score * 100)}% of the best deal this person could give.` : ` ${run.demo ? "It scored" : "The AI judge gave it"} ${Math.round(end.score * 100)} out of 100.`;
   const why = end.note && end.before === null ? " " + end.note : "";
   switch (end.status) {
     case "agreed": return (money ? `Agreed at ${amount(end.value)}.` : "Agreed.") + score + why;
@@ -393,7 +397,7 @@ function renderBook() {
     h("section", {}, h("h2", { textContent: "Lines that backfired" }), h("ul", {}, ...book.avoid.map((x) => h("li", {}, ...line({}, x.line, x.what_happened).filter(Boolean))))),
     h("section", {}, h("h2", { textContent: "If they say no" }), h("ul", {}, ...book.if_no.map((x) => h("li", {},
       h("p", { className: "why", textContent: `When they say something like “${x.they_say}”` }), ...line(x, x.you_say).filter(Boolean))))),
-    h("p", { className: "fine", textContent: (run.checked ? "A second AI checked these lines for made-up facts and pressure tactics. " : "The spending limit ran out before these lines could be checked for made-up facts, so read them with care. ")
+    h("p", { className: "fine", textContent: (run.demo ? "This is a demo playbook made of canned lines, so don't rely on it. " : run.checked ? "A second AI checked these lines for made-up facts and pressure tactics. " : "The spending limit ran out before these lines could be checked for made-up facts, so read them with care. ")
       + "These were practice partners. The real person may react differently." }));
 }
 
@@ -407,13 +411,13 @@ function render() {
   const second = run.splits.count ? ` ${run.splits.better} of ${run.splits.count} second tries did better than the talk they split from.` : "";
   const spent = run.demo ? "" : ` $${run.spent.toFixed(2)} of $${run.budget.toFixed(2)} spent.`;
   $("progress").textContent = {
-    running: finished < expected ? `${finished} of ${expected} conversations finished.` : "Writing your playbook…",
+    running: run.paused ? "Paused. Set ANTHROPIC_API_KEY and restart the app to go on." : finished < expected ? `${finished} of ${expected} conversations finished.` : "Writing your playbook…",
     done: `${finished} conversations finished.${second}`,
     stopped: `Stopped after ${finished} conversations.`,
     failed: run.error,
   }[run.status] + spent;
   $("stop").hidden = !running;
-  $("read-book").hidden = running || !run.playbook;
+  offerBook();
   $("more-money").hidden = Boolean(run.demo) || running || run.budget - run.spent > 0.5;
   const money = run.situation.money;
   const swatch = (color, text) => { const i = h("i"); i.style.setProperty("--c", color); return h("span", {}, i, text); };

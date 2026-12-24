@@ -146,7 +146,7 @@ dd { margin: 0; }
   #setup h1 { font-size: 1.75rem; }
   .run-head { grid-template-columns: minmax(0, 1fr); }
   .run-actions { grid-column: 1; grid-row: auto; }
-  .row { grid-template-columns: 84px minmax(0, 1fr); padding-left: 12px; }
+  .row { grid-template-columns: 96px minmax(0, 1fr); padding: 0 4px 0 12px; }
   .past select { width: 150px; }
 }
 @media (prefers-reduced-motion: reduce) { .lines .dot.live { animation: none; } }
