@@ -3,7 +3,7 @@ import pytest
 from multiverse.models import NewRun, Secret
 from multiverse.store import Store
 
-SECRET = Secret(name="Asha", mood="calm", pressure="budget", moved_by="proof", put_off_by="threats")
+SECRET = Secret(name="Asha", mood="calm", pressure="budget", moved_by="proof", put_off_by="threats", knows="the job")
 
 
 @pytest.fixture

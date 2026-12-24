@@ -46,6 +46,7 @@ class Secret(BaseModel):
     pressure: str
     moved_by: str
     put_off_by: str
+    knows: str  # what they walk in knowing; all they get to see about the rehearser
 
 
 class Cast(BaseModel):
